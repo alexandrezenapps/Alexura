@@ -11,6 +11,10 @@ import {
   detectMandarinScript,
   mandarinCharSimilarity,
 } from './mandarinTools.ts';
+import {
+  postProcessTranscribedLines,
+  type PostProcessQualityConditions,
+} from './aiTranscriptionPostProcessor.ts';
 
 export interface WhisperWordToken {
   text: string;
@@ -205,7 +209,7 @@ export async function isolateVocalsPcm16k(
         '-hide_banner',
         '-loglevel', 'error',
         '-i', 'pipe:0',
-        '-af', 'highpass=f=95,lowpass=f=7500,afftdn=nf=-20,dynaudnorm=f=120:g=7',
+        '-af', 'highpass=f=105,lowpass=f=7600,equalizer=f=2800:t=q:w=1.4:g=2.5,afftdn=nf=-22,dynaudnorm=f=120:g=6',
         '-ac', '1',
         '-ar', '16000',
         '-f', 'f32le',
@@ -434,9 +438,18 @@ export async function transcribeWithWhisper(params: {
   lang?: string;
   chunkStartSec?: number;
   chunkDurationSec?: number;
+  qualityConditions?: PostProcessQualityConditions;
   onProgress?: (evt: { stage: number; event: string; payload?: any }) => void;
 }): Promise<WhisperTranscribeResult> {
-  const { audioBase64, separatedVocalBase64, lang = 'auto', chunkStartSec = 0, chunkDurationSec = 30, onProgress } = params;
+  const {
+    audioBase64,
+    separatedVocalBase64,
+    lang = 'auto',
+    chunkStartSec = 0,
+    chunkDurationSec = 30,
+    qualityConditions = {},
+    onProgress,
+  } = params;
   const offsetSec = Math.max(0, Number(chunkStartSec) || 0);
 
   onProgress?.({ stage: 2, event: 'stage', payload: { label: 'separation' } });
@@ -516,45 +529,13 @@ export async function transcribeWithWhisper(params: {
   const rawText = String(output?.text || '').trim();
   const chunks = Array.isArray(output?.chunks) ? output.chunks : [];
 
-  const lines = buildKaraokeLinesFromWhisperChunks(chunks, pcm, offsetSec, clipDur, lang);
-  // Apply safe orthography & Mandarin script/contraction polish to recognized lines while preserving Whisper word timestamps
-  if (lines.length) {
-    const joinedAll = lines.map(l => l.text).join('\n');
-    const effectiveOrthLang = (lang === 'auto' && containsHanzi(joinedAll)) ? detectMandarinScript(joinedAll) : lang;
-    const orth = analyzeAndFixOrthography(lines.map(l => l.text), effectiveOrthLang);
-    lines.forEach((ln, li) => {
-      const polished = orth.correctedLines[li];
-      if (!polished || polished === ln.text) return;
-      ln.text = polished;
-      const newToks = tokenizeLineText(polished);
-      if (newToks.length === ln.words.length) {
-        newToks.forEach((tk, wi) => { ln.words[wi].text = tk; });
-      } else if (newToks.length) {
-        const s0 = ln.start;
-        const e0 = Math.max(s0 + 0.08, ln.end);
-        const weights = newToks.map(tk => Math.max(1, tk.length));
-        const tot = weights.reduce((a, b) => a + b, 0) || newToks.length;
-        let cur = s0;
-        ln.words = newToks.map((tk, wi) => {
-          const dur = (weights[wi] / tot) * (e0 - s0);
-          const ws = +cur.toFixed(3);
-          cur += dur;
-          const we = wi === newToks.length - 1 ? e0 : +Math.max(ws + 0.025, cur).toFixed(3);
-          return {
-            text: tk,
-            start: ws,
-            end: we,
-            recognitionConfidence: ln.recognitionConfidence,
-            alignmentConfidence: ln.alignmentConfidence,
-            audioClarity: 0.78,
-            vocalOverlap: 0.12,
-            speaker: ln.speaker || 'Lead',
-            flags: [],
-          };
-        });
-      }
-    });
-  }
+  const draftLines = buildKaraokeLinesFromWhisperChunks(chunks, pcm, offsetSec, clipDur, lang);
+  const postProcessed = postProcessTranscribedLines({
+    lines: draftLines,
+    langHint: lang,
+    qualityConditions,
+  });
+  const lines = postProcessed.lines as WhisperKaraokeLine[];
   const previewLines = lines.map(l => l.text).filter(Boolean);
 
   if (previewLines.length) {
@@ -565,25 +546,20 @@ export async function transcribeWithWhisper(params: {
     });
   }
 
-  const detectedLangSet = new Set<string>();
-  lines.forEach(l => {
-    if (l.language && l.language !== 'auto' && l.language !== 'instrumental') detectedLangSet.add(l.language);
-  });
-  const primaryLang = detectedLangSet.size === 1
-    ? Array.from(detectedLangSet)[0]
-    : detectedLangSet.size > 1
-    ? 'multi'
-    : (lang !== 'auto' ? lang : inferPrimaryScriptLang(rawText, 'en'));
-
   const isPureInst = lines.length === 0;
+  const primaryLang =
+    postProcessed.primaryLanguage && postProcessed.primaryLanguage !== 'auto'
+      ? postProcessed.primaryLanguage
+      : (lang !== 'auto' ? lang : inferPrimaryScriptLang(rawText, 'en'));
+
   return {
     success: true,
     audioType: isPureInst ? 'instrumental' : 'singing',
     language: isPureInst ? 'instrumental' : primaryLang,
-    detectedLanguages: Array.from(detectedLangSet),
+    detectedLanguages: postProcessed.detectedLanguages,
     detectedSpeakers: isPureInst ? [] : ['Lead'],
     hasBackingVocals: false,
-    hasUnclearSections: false,
+    hasUnclearSections: postProcessed.reviewRequiredCount > 0,
     hasInstrumentalSections: isPureInst,
     hasRepeatedChorus: false,
     isInstrumental: isPureInst,

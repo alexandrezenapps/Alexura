@@ -75,19 +75,81 @@
               <span id="wxGpsAccuracy" class="wx-gps-meta mono muted">GPS haute précision</span>
             </div>
             <div id="wxFullAddr" class="wx-head-sub muted">Détection des coordonnées GPS en cours…</div>
+            <div id="wxLocMeta" class="wx-loc-meta mono muted">
+              <span id="wxCoordsBadge">--°, --°</span>
+              <span class="wx-meta-dot" aria-hidden="true">·</span>
+              <span id="wxElevationBadge">Alt. -- m</span>
+              <span class="wx-meta-dot" aria-hidden="true">·</span>
+              <span id="wxLocalTimeBadge">Heure locale --:--</span>
+              <span class="wx-meta-dot" aria-hidden="true">·</span>
+              <span id="wxClimateBadge">Climat --</span>
+            </div>
           </div>
           <div class="wx-head-actions">
+            <div id="wxPlaceAutocompleteSlot" class="wx-place-slot" hidden></div>
             <form id="wxSearchForm" class="wx-search-form">
               <input id="wxSearchInput" type="search" placeholder="Changer de ville / adresse…" aria-label="Rechercher une ville ou adresse">
               <button type="submit" id="btnWxSearch" class="ghost small">OK</button>
             </form>
             <button type="button" id="btnWxGpsRefresh" class="ghost small" title="Actualiser la position GPS en temps réel">⌖ GPS</button>
+            <button type="button" id="btnWxPin" class="ghost small" aria-pressed="false" title="Garder le panneau météo ouvert pendant l'exploration sur la carte">📌 Épingler</button>
+            <button type="button" id="btnWxMapToggle" class="ghost small" aria-pressed="true" title="Afficher ou masquer la carte interactive Google Maps">🗺️ Carte</button>
             <span id="wxCountdownBadge" class="wx-cd-badge mono">Auto-fermeture 6s</span>
             <button type="button" id="btnWxClose" class="ghost small" aria-label="Fermer le panneau météo">✕</button>
           </div>
         </div>
 
         <div id="wxPermissionNotice" class="wx-notice" hidden></div>
+        <div id="wxAlertsBox" class="wx-alerts-box" hidden aria-live="polite"></div>
+
+        <div id="wxMapWeatherRow" class="wx-map-weather-row">
+          <div id="wxMapShell" class="wx-map-shell">
+            <div class="wx-map-toolbar">
+              <div class="wx-map-types" role="group" aria-label="Type de carte Google Maps">
+                <button type="button" class="ghost small wx-map-type is-active" data-map-type="roadmap">Plan</button>
+                <button type="button" class="ghost small wx-map-type" data-map-type="hybrid">Satellite</button>
+                <button type="button" class="ghost small wx-map-type" data-map-type="terrain">Relief</button>
+              </div>
+              <button type="button" id="btnWxRecenter" class="ghost small" title="Recentrer la carte sur le repère météo">🎯 Centrer</button>
+              <span id="wxMapStatus" class="wx-map-status mono muted">Carte prête</span>
+            </div>
+            <div id="wxMapCanvas" class="wx-map-canvas" role="application" aria-label="Carte Google Maps interactive pour choisir l'emplacement météo et climat exact"></div>
+            <div id="wxMapHint" class="wx-map-hint muted">Cliquez ou glissez le repère sur n’importe quel endroit précis (ville, quartier, sommet, littoral) pour obtenir la météo et le climat exacts.</div>
+          </div>
+
+          <div class="wx-climate-col">
+            <article class="wx-card wx-climate-card">
+              <div class="wx-card-kicker" id="wxClimateKicker">CLIMAT &amp; ATMOSPHÈRE LOCALE</div>
+              <div class="wx-climate-grid">
+                <div class="wx-cli-item">
+                  <span class="wx-mini-lbl muted" id="wxPressureLbl">Pression</span>
+                  <strong id="wxPressureVal" class="wx-cli-val mono">-- hPa</strong>
+                </div>
+                <div class="wx-cli-item">
+                  <span class="wx-mini-lbl muted" id="wxVisibilityLbl">Visibilité</span>
+                  <strong id="wxVisibilityVal" class="wx-cli-val mono">-- km</strong>
+                </div>
+                <div class="wx-cli-item">
+                  <span class="wx-mini-lbl muted" id="wxDewLbl">Point de rosée</span>
+                  <strong id="wxDewVal" class="wx-cli-val mono">--°C</strong>
+                </div>
+                <div class="wx-cli-item">
+                  <span class="wx-mini-lbl muted" id="wxAltLbl">Altitude</span>
+                  <strong id="wxAltVal" class="wx-cli-val mono">-- m</strong>
+                </div>
+              </div>
+              <p id="wxClimateDesc" class="wx-card-desc muted">Profil climatique et microclimat calculés selon la latitude, l’altitude et la pression locale.</p>
+            </article>
+
+            <section id="wxHourlySection" class="wx-card wx-hourly-sec" aria-label="Prévisions heure par heure sur 24 heures">
+              <div class="wx-hourly-head">
+                <strong id="wxHourlyTitle">Prévisions heure par heure (24h)</strong>
+                <span id="wxHourlyMeta" class="muted mono">Temp. · Pluie · Vent</span>
+              </div>
+              <div id="wxHourlyGrid" class="wx-hourly-grid"></div>
+            </section>
+          </div>
+        </div>
 
         <div class="wx-cards">
           <article class="wx-card wx-card-hero">
@@ -271,11 +333,12 @@
           <label class="file audio-upload-cta" title="mp3 / wav / m4a など"><span id="lblUploadAudioBtn">曲を読み込む</span><input id="audioFile" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.opus,.webm,.mp4,.aiff,.aif,.wma"></label>
         </div>
         <div class="row audio-ai-row" role="group" aria-label="音声・歌詞同期ツール">
-          <button id="btnAiTranscribe" type="button" class="accent" aria-busy="false" title="AI听音识词：自动分析歌曲音频，多语言（中文、法文、英文等）识别人声歌词并即时同步到视频">
+          <button id="btnAiTranscribe" type="button" class="accent" aria-busy="false" aria-describedby="aiDetectCapabilities" title="AI听音识词：自动分析歌曲音频，多语言（中文、法文、英文等）识别人声歌词并即时同步到视频">
             <svg class="ai-btn-ico" width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
               <path d="M9 1.75v14.5M5.5 4.25v9.5M12.5 4.25v9.5M2 7v4M16 7v4" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
             </svg>
             <span id="btnAiTranscribeLbl" class="ai-btn-lbl">AI 识词与同步</span>
+            <span id="btnAiLangTag" class="ai-btn-lang mono" aria-hidden="true">AUTO · FR/ZH/EN</span>
           </button>
           <button id="btnVocalSync" type="button" class="ghost" aria-busy="false" title="根据歌声人声起始瞬间，自动精准同步各行歌词">
             <svg class="ai-btn-ico" width="15" height="15" viewBox="0 0 18 18" fill="none" aria-hidden="true">
@@ -292,11 +355,17 @@
           </button>
           <button id="btnVoiceDictate" type="button" class="ghost" aria-pressed="false" title="リアルタイム音声認識：マイクで歌や音声を認識して即座に歌詞化・同期します">🎙️ ライブ音声認識</button>
         </div>
+        <div id="aiDetectCapabilities" class="ai-cap-strip muted">FR · 中文 (简/繁) · EN · Mix · Isolation vocale &amp; alignement 10 ms</div>
         <div id="aiProgressBox" class="ai-prog-box" hidden aria-live="polite">
           <div class="ai-prog-head">
             <span id="aiProgressStage" class="ai-prog-stage">1/7 Analyse…</span>
-            <span id="aiProgressPct" class="ai-prog-pct mono">0%</span>
+            <span class="ai-prog-right">
+              <span id="aiProgressTime" class="ai-prog-time mono">0.0s</span>
+              <span id="aiProgressPct" class="ai-prog-pct mono">0%</span>
+              <button type="button" id="btnCancelAiTranscribe" class="ai-prog-cancel" hidden aria-label="Annuler l'analyse IA">✕</button>
+            </span>
           </div>
+          <div id="aiProgressMeta" class="ai-prog-meta muted mono" hidden></div>
           <div class="ai-prog-track"><i id="aiProgressFill"></i></div>
           <div id="aiProgressSteps" class="ai-prog-steps" aria-hidden="true">
             <span data-step="1"></span><span data-step="2"></span><span data-step="3"></span><span data-step="4"></span><span data-step="5"></span><span data-step="6"></span><span data-step="7"></span>

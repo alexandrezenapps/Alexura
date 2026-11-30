@@ -2826,6 +2826,7 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
       chunkStartSec: chunkStart,
       chunkDurationSec: chunkDur,
       preprocessingSummary: prep,
+      qualityConditions: prep.qualityConditions || audioAnalysis.qualityConditions || {},
       vocalSegments: windowSegs.slice(0, 48),
     });
   };
@@ -2905,7 +2906,8 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
 
   const transcribeWindow = async (chunkStart, chunkDur) => {
     if (externalSignal && externalSignal.aborted) return { success: false, aborted: true, reason: 'aborted' };
-    const useSep = Boolean(prep.shouldSeparate);
+    const qCond = prep.qualityConditions || audioAnalysis.qualityConditions || {};
+    const useSep = Boolean(prep.shouldSeparate || qCond.isNoisy || qCond.isReverberated);
     let sr = chunkDur > 140 ? 12000 : 16000;
     let bodyJson = await buildPayload(chunkStart, chunkDur, sr, useSep);
     reportStage(3, 'transcription');
@@ -3050,13 +3052,18 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
       data.lines = rv.lines;
       data.validationSummary = rv.validationSummary;
       data.pipelineReport = rv.pipelineReport;
-      const lineLangs = new Set(Array.isArray(data.detectedLanguages) ? data.detectedLanguages.filter(Boolean) : []);
+      const lineLangs = new Set(
+        (Array.isArray(data.detectedLanguages) ? data.detectedLanguages : []).filter(x => x && x !== 'auto' && x !== 'multi' && x !== 'instrumental')
+      );
       if (data.language && data.language !== 'auto' && data.language !== 'multi' && data.language !== 'instrumental') lineLangs.add(data.language);
       rv.lines.forEach(l => {
-        if (l && !l.isInstrumentalSection && l.language && l.language !== 'auto' && l.language !== 'instrumental') lineLangs.add(l.language);
+        if (l && !l.isInstrumentalSection && l.language && l.language !== 'auto' && l.language !== 'multi' && l.language !== 'instrumental') {
+          lineLangs.add(l.language);
+        }
       });
       data.detectedLanguages = Array.from(lineLangs);
-      if (data.detectedLanguages.length > 1 && !lang) data.language = data.detectedLanguages[0];
+      if (data.detectedLanguages.length > 1) data.language = 'multi';
+      else if (data.detectedLanguages.length === 1 && (!data.language || data.language === 'auto')) data.language = data.detectedLanguages[0];
       return data;
     }
     return { success: false, reason: data.reason || 'transcription_error', errorMessage: data.message || data.errorMessage || '', lines: [] };
@@ -3082,6 +3089,15 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
   let lastModels = null;
   let lastError = null;
   let chunkIndex = 0;
+  let totalOrthographyFixes = 0;
+  let totalFilteredHallucinations = 0;
+  let totalReviewRequired = 0;
+
+  const normChunkCmp = (s) => String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[.,!?;:"'’`~()\[\]{}«»「」『』、。，！？：；·\-\s]+/g, '');
 
   for (let t0 = 0; t0 < totalDur - 0.5; t0 += step) {
     chunkIndex++;
@@ -3102,11 +3118,16 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
       continue;
     }
     if (chunkData.pipelineModels) lastModels = chunkData.pipelineModels;
+    if (chunkData.postProcessing) {
+      totalOrthographyFixes += Number(chunkData.postProcessing.orthographyFixCount || 0);
+      totalFilteredHallucinations += Number(chunkData.postProcessing.filteredHallucinationCount || 0);
+      totalReviewRequired += Number(chunkData.postProcessing.reviewRequiredCount || 0);
+    }
 
     if (chunkData.language && chunkData.language !== 'auto' && chunkData.language !== 'instrumental' && primaryLang === 'auto') {
       primaryLang = chunkData.language;
     }
-    (chunkData.detectedLanguages || []).forEach(dl => { if (dl) langs.add(dl); });
+    (chunkData.detectedLanguages || []).forEach(dl => { if (dl && dl !== 'auto' && dl !== 'instrumental') langs.add(dl); });
     (chunkData.detectedSpeakers || []).forEach(sp => { if (sp) speakers.add(sp); });
     if (chunkData.audioType) audioTypes.add(chunkData.audioType);
     if (!title && chunkData.title) title = chunkData.title;
@@ -3124,8 +3145,26 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
     if (Array.isArray(chunkData.lines)) {
       for (const ln of chunkData.lines) {
         if (ln.speaker && ln.speaker !== 'Instrumental') speakers.add(ln.speaker);
+        if (ln.language && ln.language !== 'auto' && ln.language !== 'multi' && ln.language !== 'instrumental') {
+          langs.add(ln.language);
+        }
+        const lnKey = normChunkCmp(ln.text);
+        let duplicateIdx = -1;
+        for (let k = mergedLines.length - 1; k >= Math.max(0, mergedLines.length - 2); k--) {
+          const prevCand = mergedLines[k];
+          if (lnKey && ln.start < prevCand.end + 1.2 && normChunkCmp(prevCand.text) === lnKey) {
+            duplicateIdx = k;
+            break;
+          }
+        }
+        if (duplicateIdx !== -1) {
+          const prevCand = mergedLines[duplicateIdx];
+          if ((ln.recognitionConfidence || 0) > (prevCand.recognitionConfidence || 0) + 0.03) {
+            mergedLines[duplicateIdx] = ln;
+          }
+          continue;
+        }
         const prev = mergedLines[mergedLines.length - 1];
-        if (prev && ln.start < prev.end + 0.45 && prev.text.trim().toLowerCase() === String(ln.text || '').trim().toLowerCase()) continue;
         if (prev && ln.start < prev.end) {
           ln.start = +Math.max(prev.end + 0.02, ln.start).toFixed(3);
           if (ln.end <= ln.start) ln.end = +(ln.start + 0.25).toFixed(3);
@@ -3135,12 +3174,22 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
     }
 
     if (mergedLines.length) {
+      let confSum = 0;
+      let confCount = 0;
+      for (const ml of mergedLines) {
+        if (!ml.isInstrumentalSection && typeof ml.recognitionConfidence === 'number') {
+          confSum += ml.recognitionConfidence;
+          confCount++;
+        }
+      }
       reportPartial({
         stage: 'chunk',
         chunkIndex,
         totalChunks,
         lines: mergedLines.slice(),
-        language: primaryLang,
+        lineCount: mergedLines.length,
+        avgConfidence: confCount ? +(confSum / confCount).toFixed(3) : null,
+        language: langs.size > 1 ? 'multi' : primaryLang,
         detectedLanguages: Array.from(langs),
       });
     }
@@ -3160,12 +3209,14 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
   else if (audioTypes.has('speech') && !audioTypes.has('singing')) combinedType = 'speech';
 
   const rv = refineAndValidate(mergedLines, primaryLang, { missingVocalGaps: mergedGaps }, lastModels);
+  const finalLangs = Array.from(langs);
+  const resolvedPrimary = finalLangs.length > 1 ? 'multi' : (finalLangs[0] || primaryLang);
 
   return {
     success: true,
     audioType: combinedType,
-    language: primaryLang,
-    detectedLanguages: Array.from(langs),
+    language: resolvedPrimary,
+    detectedLanguages: finalLangs,
     detectedSpeakers: Array.from(speakers),
     hasBackingVocals,
     hasUnclearSections: hasUnclearSections || rv.validationSummary.uncertainWords > 0,
@@ -3176,6 +3227,11 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
     isInstrumental: allInstrumental,
     sections: mergedSections,
     validationSummary: rv.validationSummary,
+    postProcessing: {
+      orthographyFixCount: totalOrthographyFixes,
+      filteredHallucinationCount: totalFilteredHallucinations,
+      reviewRequiredCount: totalReviewRequired,
+    },
     pipelineReport: rv.pipelineReport,
     lines: rv.lines,
   };

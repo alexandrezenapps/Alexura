@@ -1131,6 +1131,10 @@ function syncAudioDetectPanel() {
       : '';
     pills.push(`<span class="ad-pill is-val" title="${escapeHtml(gapTip)}">✓ ${escapeHtml(parts.join(' · '))}</span>`);
   }
+  const ppStats = det && det.postProcessing;
+  if (ppStats && ppStats.orthographyFixCount > 0) {
+    pills.push(`<span class="ad-pill" title="${isFr ? 'Corrections orthographiques / accents / élisions' : isEn ? 'Spelling, diacritics & contractions fixed' : '拼写与音节校对'}">✎ ${ppStats.orthographyFixCount} ${isFr ? 'ortho' : isEn ? 'ortho' : '校对'}</span>`);
+  }
   el.innerHTML = pills.join('');
   el.hidden = pills.length === 0;
   syncQualityControlPanel();
@@ -6754,15 +6758,38 @@ function toggleLiveVoiceRecognition() {
   return startLiveVoiceDictation();
 }
 
+function syncAiLangTag() {
+  const tag = $('btnAiLangTag');
+  if (!tag) return;
+  const sel = $('lyricLang');
+  const code = (sel && sel.value) || (S.project && S.project.lang) || 'auto';
+  const shortMap = {
+    auto: 'AUTO · FR/ZH/EN',
+    fr: 'FRANÇAIS',
+    en: 'ENGLISH',
+    'zh-Hans': '简体中文',
+    'zh-Hant': '繁體中文',
+    ja: '日本語',
+    ko: '한국어',
+    es: 'ESPAÑOL',
+    de: 'DEUTSCH',
+    multi: 'MULTI · MIX',
+  };
+  tag.textContent = shortMap[code] || String(code).toUpperCase().slice(0, 14);
+}
+
 function syncAiActionButtonsState() {
   const bai = $('btnAiTranscribe');
   const bvs = $('btnVocalSync');
   const btap = $('btnTap');
+  const bcanc = $('btnCancelAiTranscribe');
   const hasAudio = !!(S.audio && S.audio.buffer);
   const rawTxt = String((S.project && S.project.lyrics) || ($('lyrics') && $('lyrics').value) || '').trim();
   const isDefaultSample = rawTxt === String(J.SAMPLE_LYRICS || '').trim();
   const hasRealLyrics = rawTxt.length > 0 && !isDefaultSample && !!(S.plan && S.plan.lines && S.plan.lines.length);
   const activeKind = S.syncTask && S.syncTask.kind ? S.syncTask.kind : null;
+
+  syncAiLangTag();
 
   if (bai) {
     const busy = activeKind === 'ai_transcribe';
@@ -6770,6 +6797,9 @@ function syncAiActionButtonsState() {
     bai.classList.toggle('is-ready', hasAudio && !activeKind);
     bai.disabled = Boolean(activeKind);
     bai.setAttribute('aria-busy', busy ? 'true' : 'false');
+  }
+  if (bcanc) {
+    bcanc.hidden = activeKind !== 'ai_transcribe';
   }
   if (bvs) {
     const busy = activeKind === 'vocal_sync';
@@ -6860,6 +6890,18 @@ async function runAiTranscription(opts = {}) {
     setAiProgress(stageNum, lbl);
     if (stageNum >= 7) aiDone = true;
   };
+  const tAiStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const timeEl = $('aiProgressTime');
+  const metaEl = $('aiProgressMeta');
+  if (timeEl) timeEl.textContent = '0.0s';
+  if (metaEl) { metaEl.hidden = true; metaEl.textContent = ''; }
+  let aiTimerId = setInterval(() => {
+    if (timeEl) {
+      const elapsed = ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - tAiStart) / 1000;
+      timeEl.textContent = elapsed.toFixed(1) + 's';
+    }
+  }, 100);
+
   const liveBox = $('aiLiveTranscript');
   const onPartialResult = (partial) => {
     if (!partial) return;
@@ -6869,6 +6911,11 @@ async function runAiTranscription(opts = {}) {
         const snippet = partial.previewLines.slice(0, 3).map(l => `<div>${escapeHtml(l)}</div>`).join('');
         liveBox.innerHTML = snippet;
       }
+      if (metaEl) {
+        const previewLbl = isFr ? 'Flux en direct' : isEn ? 'Live stream' : '实时识别流';
+        metaEl.textContent = `${previewLbl} · ${partial.previewLines.length} ${isFr ? 'lignes' : isEn ? 'lines' : '句'}`;
+        metaEl.hidden = false;
+      }
     } else if (partial.stage === 'chunk' && Array.isArray(partial.lines) && partial.lines.length) {
       const chunkText = partial.lines.map(l => (l.isInstrumentalSection || l.vocalType === 'instrumental') ? '[interlude 3]' : String(l.text || '').trim()).filter(Boolean).join('\n');
       if (chunkText) {
@@ -6877,6 +6924,15 @@ async function runAiTranscription(opts = {}) {
         S.project.timing.lineTimes = {};
         partial.lines.forEach((l, idx) => { S.project.timing.lineTimes[idx] = +Number(l.start || 0).toFixed(3); });
         replanSoon(60);
+      }
+      if (metaEl) {
+        const dls = Array.isArray(partial.detectedLanguages) && partial.detectedLanguages.length
+          ? partial.detectedLanguages.map(c => String(c).toUpperCase()).join(' + ')
+          : (partial.language && partial.language !== 'auto' ? String(partial.language).toUpperCase() : 'AUTO');
+        const cnt = partial.lineCount || partial.lines.length;
+        const confStr = typeof partial.avgConfidence === 'number' ? ` · ~${Math.round(partial.avgConfidence * 100)}%` : '';
+        metaEl.textContent = `${dls} · ${cnt} ${isFr ? 'phrases' : isEn ? 'lines' : '句'}${confStr}`;
+        metaEl.hidden = false;
       }
       if (liveBox) {
         liveBox.hidden = false;
@@ -6894,11 +6950,7 @@ async function runAiTranscription(opts = {}) {
   }
 
   try {
-    let lang = opts.langOverride || ($('lyricLang') ? $('lyricLang').value : 'auto');
-    if (lang === 'auto') {
-      const hintTxt = `${S.project.title || ''} ${S.project.artist || ''} ${(S.audio && S.audio.fileName) || ''}`;
-      if (/[\u4e00-\u9fff]/.test(hintTxt)) lang = 'zh-Hans';
-    }
+    const lang = opts.langOverride || ($('lyricLang') ? $('lyricLang').value : 'auto');
     const result = await J.aiTranscribeMusic(S.audio, lang, onStage, onPartialResult, {
       signal: controller ? controller.signal : undefined,
     });
@@ -7002,6 +7054,7 @@ async function runAiTranscription(opts = {}) {
         bpm: S.audio.bpm || 0,
         preprocessing: S.audio.preprocessing || null,
         validationSummary: result.validationSummary || null,
+        postProcessing: result.postProcessing || null,
         pipelineReport: result.pipelineReport || null,
         sections: result.sections || [],
         source: result.engine === 'neural_whisper' ? 'neural_whisper' : 'ai',
@@ -7133,9 +7186,14 @@ async function runAiTranscription(opts = {}) {
       toast(isFr ? '🎙️ Erreur réseau IA — Reconnaissance vocale en direct prête.' : isEn ? '🎙️ Network error — Live Voice Recognition ready.' : '🎙️ 連線錯誤 — 可改用即時麥克風辨識。');
     }
   } finally {
+    if (aiTimerId) { clearInterval(aiTimerId); aiTimerId = null; }
     if (S.syncTask && S.syncTask.controller === controller) S.syncTask = null;
     if (baiLbl) baiLbl.textContent = origText;
     syncAiActionButtonsState();
+    if (metaEl) {
+      metaEl.hidden = true;
+      metaEl.textContent = '';
+    }
     if (liveBox && !(activeVoiceController && activeVoiceController.isActive())) {
       liveBox.hidden = true;
       liveBox.innerHTML = '';
@@ -7260,7 +7318,7 @@ function bind() {
   if ($('trShowVideo')) $('trShowVideo').addEventListener('change', e => updateTransCfg({ showInVideo: !!e.target.checked }, true));
   $('lyricLang').addEventListener('change', e => {
     remember();
-    S.project.lang = e.target.value; replan(); renderFontRoles(); commit(); flushSave();
+    S.project.lang = e.target.value; replan(); renderFontRoles(); syncAiActionButtonsState(); commit(); flushSave();
     const info = J.resolveLangInfo ? J.resolveLangInfo(S.project) : { primary: J.resolveLang(S.project), detectedLanguages: [], isMixed: false };
     const lbl = S.project.lang === 'auto'
       ? ('自動判定 → ' + (info.isMixed ? info.detectedLanguages.map(c => J.LANG_LABEL[c] || c).join(' + ') : (J.LANG_LABEL[info.primary] || info.primary)))
@@ -7322,6 +7380,18 @@ function bind() {
       }
 
       runAiTranscription();
+    });
+  }
+
+  const bcanc = $('btnCancelAiTranscribe');
+  if (bcanc) {
+    bcanc.addEventListener('click', () => {
+      if (S.syncTask && S.syncTask.kind === 'ai_transcribe' && S.syncTask.controller) {
+        try { S.syncTask.controller.abort(new Error('aborted')); } catch (e) {}
+        const isFr = document.documentElement.lang === 'fr';
+        const isEn = document.documentElement.lang === 'en';
+        toast(isFr ? '⏹ Analyse IA annulée.' : isEn ? '⏹ AI transcription cancelled.' : '⏹ 已取消 AI 识词分析。');
+      }
     });
   }
 
@@ -10840,11 +10910,15 @@ function initNotice() {
 }
 
 const WX_STORAGE_KEY = 'alexura_wx_loc_v1';
+const WX_GMP_ATTRIBUTION_ID = 'gmp_mcp_codeassist_v1_aistudio';
 const WX = {
   data: null,
   coords: null,
   accuracyM: null,
   isOpen: false,
+  pinned: false,
+  mapVisible: true,
+  mapType: 'roadmap',
   hideTimer: null,
   tickTimer: null,
   closeAt: 0,
@@ -10852,7 +10926,75 @@ const WX = {
   loading: false,
   reqSeq: 0,
   DURATION_MS: 6000,
+  mapsCfgPromise: null,
+  mapsSdkPromise: null,
+  map: null,
+  marker: null,
+  pinLib: null,
+  autocompleteMounted: false,
+  quotaExceeded: false,
 };
+
+function wxTriggerQuotaBanner() {
+  if (WX.quotaExceeded) return;
+  WX.quotaExceeded = true;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  }
+}
+
+function wxIsValidMapsApiKey(key) {
+  return typeof key === 'string' && /^AIza[0-9A-Za-z_-]{20,}$/.test(key.trim());
+}
+
+function wxHandleMapAuthFallback() {
+  const slot = $('wxPlaceAutocompleteSlot');
+  const form = $('wxSearchForm');
+  const statusEl = $('wxMapStatus');
+  if (slot) slot.hidden = true;
+  if (form) form.hidden = false;
+  if (statusEl) {
+    statusEl.textContent = isEn() ? 'City search active (Open-Meteo + Geo)' : 'Recherche ville active (météo directe)';
+  }
+}
+
+(function wxInstallEarlyQuotaListeners() {
+  if (typeof window === 'undefined' || window.__gmpQuotaHookInstalled) return;
+  window.__gmpQuotaHookInstalled = true;
+  const prevAuthFail = window.gm_authFailure;
+  window.gm_authFailure = function gmAuthFailureHandler() {
+    wxTriggerQuotaBanner();
+    wxHandleMapAuthFallback();
+    if (typeof prevAuthFail === 'function') {
+      try { prevAuthFail.apply(this, arguments); } catch {}
+    }
+  };
+  if (typeof console !== 'undefined' && typeof console.error === 'function') {
+    const origConsoleError = console.error.bind(console);
+    console.error = function wxPatchedConsoleError(...args) {
+      try {
+        const joined = args.map(a => String(a && a.message ? a.message : a)).join(' ');
+        if (/OverQuotaMapError|QuotaExceededError|OVER_QUERY_LIMIT|RESOURCE_EXHAUSTED/i.test(joined)) {
+          wxTriggerQuotaBanner();
+        }
+        if (/InvalidKeyMapError|RefererNotAllowedMapError|ApiNotActivatedMapError/i.test(joined)) {
+          wxHandleMapAuthFallback();
+        }
+      } catch {}
+      return origConsoleError(...args);
+    };
+  }
+})();
+
+function wxHandleGmpError(err) {
+  const msg = String(err?.message || err || '');
+  if (/OverQuotaMapError|QuotaExceededError|RESOURCE_EXHAUSTED|429|quota/i.test(msg)) {
+    wxTriggerQuotaBanner();
+  }
+  if (/InvalidKeyMapError|RefererNotAllowedMapError|ApiNotActivatedMapError/i.test(msg)) {
+    wxHandleMapAuthFallback();
+  }
+}
 
 function wxNum(v) {
   if (v === null || v === undefined || v === '') return NaN;
@@ -10875,12 +11017,10 @@ function wxClassifyAqi(score, code) {
   if (!Number.isFinite(n)) return 'is-good';
   const c = String(code || '').toLowerCase();
   if (c === 'uaqi') {
-    // Google Universal AQI: higher is cleaner (80-100 Excellent, 60-79 Good, 40-59 Moderate, <40 Poor)
     if (n >= 60) return 'is-good';
     if (n >= 40) return 'is-mod';
     return 'is-poor';
   }
-  // European AQI / US EPA: lower is cleaner
   if (n <= 40) return 'is-good';
   if (n <= 75) return 'is-mod';
   return 'is-poor';
@@ -10909,7 +11049,7 @@ function wxClassifyUvRisk(uv) {
   const n = wxNum(uv);
   const en = isEn();
   if (!Number.isFinite(n)) {
-    return { cls: 'is-low', label: en ? '—' : '—', explain: '' };
+    return { cls: 'is-low', label: '—', explain: '' };
   }
   const rounded = Math.round(n);
   if (rounded <= 2) {
@@ -11069,14 +11209,93 @@ function wxFormatDateParts(dObj, idx) {
   return { name: cap, date };
 }
 
+function wxFormatLocalClock(timeZoneObj) {
+  const tzId = timeZoneObj?.id;
+  const locale = isEn() ? 'en-US' : 'fr-FR';
+  if (tzId) {
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        timeZone: tzId,
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date());
+    } catch {}
+  }
+  const offset = Number(timeZoneObj?.utcOffsetSeconds);
+  if (Number.isFinite(offset)) {
+    const dt = new Date(Date.now() + offset * 1000);
+    return `${String(dt.getUTCHours()).padStart(2, '0')}:${String(dt.getUTCMinutes()).padStart(2, '0')}`;
+  }
+  return '--:--';
+}
+
+function wxFormatHourLabel(hourObj, idx, tzId) {
+  const dt = hourObj?.displayDateTime;
+  if (dt && Number.isFinite(Number(dt.hours))) {
+    return `${String(Number(dt.hours)).padStart(2, '0')}h`;
+  }
+  const startIso = hourObj?.interval?.startTime;
+  if (startIso) {
+    try {
+      const d = new Date(startIso);
+      if (tzId) {
+        return new Intl.DateTimeFormat(isEn() ? 'en-US' : 'fr-FR', {
+          timeZone: tzId,
+          hour: '2-digit',
+          hour12: false,
+        }).format(d).replace(/\s*h$/i, '') + 'h';
+      }
+      return `${String(d.getHours()).padStart(2, '0')}h`;
+    } catch {}
+  }
+  return `+${idx}h`;
+}
+
 function wxClearTimers() {
   if (WX.hideTimer) { clearTimeout(WX.hideTimer); WX.hideTimer = null; }
   if (WX.tickTimer) { clearInterval(WX.tickTimer); WX.tickTimer = null; }
 }
 
+function wxSyncTimerBadges() {
+  const chip = $('wxTimerChip');
+  const badge = $('wxCountdownBadge');
+  const fill = $('wxAutoTimerFill');
+  const en = isEn();
+  if (WX.pinned) {
+    wxClearTimers();
+    if (fill) fill.classList.remove('is-running');
+    if (chip) chip.hidden = true;
+    if (badge) badge.textContent = en ? 'Pinned' : 'Épinglé';
+    return;
+  }
+  if (WX.pausedForInput) {
+    if (fill) fill.classList.remove('is-running');
+    if (badge) badge.textContent = en ? 'Exploring map…' : 'Exploration…';
+  }
+}
+
+function wxSetPinState(pinned) {
+  WX.pinned = Boolean(pinned);
+  const btn = $('btnWxPin');
+  const en = isEn();
+  if (btn) {
+    btn.setAttribute('aria-pressed', WX.pinned ? 'true' : 'false');
+    btn.textContent = WX.pinned ? (en ? '📌 Pinned' : '📌 Épinglé') : (en ? '📌 Pin' : '📌 Épingler');
+  }
+  if (WX.pinned) {
+    wxClearTimers();
+    wxSyncTimerBadges();
+  } else if (WX.isOpen) {
+    wxRestartAutoCloseTimer();
+  }
+}
+
 function wxRestartAutoCloseTimer() {
   wxClearTimers();
-  if (!WX.isOpen || WX.pausedForInput) return;
+  if (!WX.isOpen || WX.pausedForInput || WX.pinned) {
+    wxSyncTimerBadges();
+    return;
+  }
   const fill = $('wxAutoTimerFill');
   if (fill) {
     fill.classList.remove('is-running');
@@ -11091,9 +11310,9 @@ function wxRestartAutoCloseTimer() {
     const en = isEn();
     if (chip) {
       chip.textContent = `${rem}s`;
-      chip.hidden = !WX.isOpen;
+      chip.hidden = !WX.isOpen || WX.pinned;
     }
-    if (badge) {
+    if (badge && !WX.pinned && !WX.pausedForInput) {
       badge.textContent = en ? `Auto-hide ${rem}s` : `Fermeture auto ${rem}s`;
     }
   };
@@ -11102,6 +11321,243 @@ function wxRestartAutoCloseTimer() {
   WX.hideTimer = setTimeout(() => {
     closeWeatherDrawer();
   }, WX.DURATION_MS);
+}
+
+async function wxLoadMapsConfig() {
+  if (!WX.mapsCfgPromise) {
+    WX.mapsCfgPromise = fetch('/api/maps/config')
+      .then(r => (r.ok ? r.json() : null))
+      .catch(() => null);
+  }
+  return WX.mapsCfgPromise;
+}
+
+function wxBootstrapGoogleMapsLoader(apiKey) {
+  if (typeof window === 'undefined' || !wxIsValidMapsApiKey(apiKey)) return Promise.resolve(false);
+  if (window.google?.maps?.importLibrary) return Promise.resolve(true);
+  if (WX.mapsSdkPromise) return WX.mapsSdkPromise;
+
+  const htmlLang = String(document.documentElement.lang || 'fr').trim() || 'fr';
+  const langCode = htmlLang.toLowerCase().startsWith('en') ? 'en' : htmlLang;
+  const regionCode = langCode === 'fr' ? 'FR' : langCode === 'en' ? 'US' : undefined;
+
+  WX.mapsSdkPromise = new Promise(resolve => {
+    try {
+      (g => {
+        var h, a, k, p = 'The Google Maps JavaScript API', c = 'google', l = 'importLibrary', q = '__ib__', m = document, b = window;
+        b = b[c] || (b[c] = {});
+        var d = b.maps || (b.maps = {}), r = new Set(), e = new URLSearchParams(), u = () => h || (h = new Promise(async (f, n) => {
+          await (a = m.createElement('script'));
+          e.set('libraries', [...r] + '');
+          for (k in g) e.set(k.replace(/[A-Z]/g, t => '_' + t[0].toLowerCase()), g[k]);
+          e.set('callback', c + '.maps.' + q);
+          a.src = `https://maps.${c}apis.com/maps/api/js?` + e;
+          d[q] = f;
+          a.onerror = () => (h = n(Error(p + ' could not load.')));
+          a.nonce = m.querySelector('script[nonce]')?.nonce || '';
+          m.head.append(a);
+        }));
+        d[l] ? console.warn(p + ' only loads once. Ignoring:', g) : d[l] = (f, ...n) => r.add(f) && u().then(() => d[l](f, ...n));
+      })(Object.assign({
+        key: apiKey,
+        v: 'weekly',
+        language: langCode,
+      }, regionCode ? { region: regionCode } : {}));
+      resolve(true);
+    } catch (err) {
+      wxHandleGmpError(err);
+      resolve(false);
+    }
+  });
+  return WX.mapsSdkPromise;
+}
+
+function wxCreatePinContent(tempBadge) {
+  const PinElement = WX.pinLib?.PinElement;
+  if (!PinElement) return undefined;
+  return new PinElement({
+    glyphText: tempBadge || '°',
+    background: '#0a84ff',
+    borderColor: '#ffffff',
+    glyphColor: '#ffffff',
+    scale: 1.15,
+  });
+}
+
+function wxMoveMarkerAndPan(lat, lng, shouldZoom = false, viewport = null, tempBadge = null) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  const pos = { lat, lng };
+  if (WX.marker) {
+    WX.marker.position = pos;
+    if (tempBadge != null) {
+      const pinContent = wxCreatePinContent(tempBadge);
+      if (pinContent) WX.marker.content = pinContent;
+    }
+    const label = WX.data?.location?.shortName || `${lat.toFixed(3)}, ${lng.toFixed(3)}`;
+    WX.marker.title = label;
+  }
+  if (WX.map) {
+    if (viewport && Number.isFinite(Number(viewport.south)) && Number.isFinite(Number(viewport.north))) {
+      WX.map.fitBounds({
+        south: Number(viewport.south),
+        west: Number(viewport.west),
+        north: Number(viewport.north),
+        east: Number(viewport.east),
+      });
+    } else {
+      WX.map.panTo(pos);
+      if (shouldZoom && (WX.map.getZoom() || 0) < 12) {
+        WX.map.setZoom(13);
+      }
+    }
+  }
+}
+
+async function wxInitPlaceAutocomplete() {
+  if (WX.autocompleteMounted || WX.quotaExceeded) return;
+  const slot = $('wxPlaceAutocompleteSlot');
+  const fallbackForm = $('wxSearchForm');
+  if (!slot) return;
+  try {
+    const cfg = await wxLoadMapsConfig();
+    if (!cfg?.enabled || !wxIsValidMapsApiKey(cfg?.apiKey)) return;
+    const ok = await wxBootstrapGoogleMapsLoader(cfg.apiKey);
+    if (!ok || !window.google?.maps?.importLibrary) return;
+    const { PlaceAutocompleteElement } = await google.maps.importLibrary('places');
+    if (!PlaceAutocompleteElement || WX.autocompleteMounted) return;
+
+    const ac = new PlaceAutocompleteElement();
+    ac.setAttribute('internal-usage-attribution-ids', cfg.attributionId || WX_GMP_ATTRIBUTION_ID);
+    ac.setAttribute('placeholder', isEn() ? 'Search exact city, district, peak…' : 'Rechercher un lieu exact, quartier, sommet…');
+    slot.innerHTML = '';
+    slot.appendChild(ac);
+    slot.hidden = false;
+    if (fallbackForm) fallbackForm.hidden = true;
+    WX.autocompleteMounted = true;
+
+    slot.addEventListener('focusin', () => {
+      WX.pausedForInput = true;
+      wxClearTimers();
+      wxSyncTimerBadges();
+    });
+
+    ac.addEventListener('gmp-select', async ev => {
+      const pred = ev?.placePrediction;
+      if (!pred || typeof pred.toPlace !== 'function') return;
+      try {
+        const place = pred.toPlace();
+        await place.fetchFields({ fields: ['displayName', 'formattedAddress', 'location', 'viewport'] });
+        const loc = place?.location;
+        if (!loc) return;
+        const lat = typeof loc.lat === 'function' ? loc.lat() : Number(loc.lat);
+        const lng = typeof loc.lng === 'function' ? loc.lng() : Number(loc.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        let vp = null;
+        if (place.viewport && typeof place.viewport.getSouthWest === 'function' && typeof place.viewport.getNorthEast === 'function') {
+          const sw = place.viewport.getSouthWest();
+          const ne = place.viewport.getNorthEast();
+          vp = { south: sw.lat(), west: sw.lng(), north: ne.lat(), east: ne.lng() };
+        } else if (place.viewport && place.viewport.south != null) {
+          vp = place.viewport;
+        }
+        wxSetPinState(true);
+        wxMoveMarkerAndPan(lat, lng, true, vp);
+        await fetchWeatherByCoords(lat, lng, null, { viewport: vp, fromSearch: true });
+      } catch (err) {
+        wxHandleGmpError(err);
+      }
+    });
+  } catch (err) {
+    wxHandleGmpError(err);
+    slot.hidden = true;
+    if (fallbackForm) fallbackForm.hidden = false;
+  }
+}
+
+async function wxEnsureGoogleMap() {
+  const statusEl = $('wxMapStatus');
+  const canvas = $('wxMapCanvas');
+  const en = isEn();
+  if (!canvas || !WX.mapVisible) return;
+
+  if (WX.map) {
+    if (WX.coords) {
+      const curTemp = wxNum(WX.data?.current?.temperature?.degrees);
+      const badge = Number.isFinite(curTemp) ? `${Math.round(curTemp)}°` : '📍';
+      wxMoveMarkerAndPan(WX.coords.lat, WX.coords.lng, false, null, badge);
+    }
+    return;
+  }
+
+  try {
+    const cfg = await wxLoadMapsConfig();
+    if (!cfg?.enabled || !wxIsValidMapsApiKey(cfg?.apiKey)) {
+      if (statusEl) statusEl.textContent = en ? 'Offline mode (API key missing)' : 'Mode hors carte (clé absente)';
+      return;
+    }
+    const ok = await wxBootstrapGoogleMapsLoader(cfg.apiKey);
+    if (!ok || !window.google?.maps?.importLibrary) return;
+
+    const [{ Map }, markerLib] = await Promise.all([
+      google.maps.importLibrary('maps'),
+      google.maps.importLibrary('marker'),
+    ]);
+    WX.pinLib = markerLib;
+    const center = WX.coords || { lat: 48.8566, lng: 2.3522 };
+    WX.map = new Map(canvas, {
+      center,
+      zoom: 12,
+      mapId: cfg.mapId || 'DEMO_MAP_ID',
+      mapTypeId: WX.mapType || 'roadmap',
+      mapTypeControl: false,
+      streetViewControl: false,
+      fullscreenControl: false,
+      gestureHandling: 'greedy',
+      clickableIcons: true,
+      internalUsageAttributionIds: [cfg.attributionId || WX_GMP_ATTRIBUTION_ID],
+    });
+
+    const curTemp = wxNum(WX.data?.current?.temperature?.degrees);
+    const badge = Number.isFinite(curTemp) ? `${Math.round(curTemp)}°` : '°';
+    const { AdvancedMarkerElement } = markerLib;
+    WX.marker = new AdvancedMarkerElement({
+      map: WX.map,
+      position: center,
+      gmpDraggable: true,
+      title: WX.data?.location?.shortName || (en ? 'Weather Pin' : 'Repère météo'),
+      content: wxCreatePinContent(badge),
+    });
+
+    WX.map.addListener('click', ev => {
+      const ll = ev?.latLng;
+      if (!ll) return;
+      const lat = typeof ll.lat === 'function' ? ll.lat() : Number(ll.lat);
+      const lng = typeof ll.lng === 'function' ? ll.lng() : Number(ll.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      wxSetPinState(true);
+      if (statusEl) statusEl.textContent = en ? 'Analyzing spot…' : 'Analyse du point…';
+      wxMoveMarkerAndPan(lat, lng, false);
+      fetchWeatherByCoords(lat, lng, null);
+    });
+
+    WX.marker.addListener('dragend', () => {
+      const pos = WX.marker?.position;
+      if (!pos) return;
+      const lat = typeof pos.lat === 'function' ? pos.lat() : Number(pos.lat);
+      const lng = typeof pos.lng === 'function' ? pos.lng() : Number(pos.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      wxSetPinState(true);
+      if (statusEl) statusEl.textContent = en ? 'Pin updated…' : 'Repère déplacé…';
+      WX.map?.panTo({ lat, lng });
+      fetchWeatherByCoords(lat, lng, null);
+    });
+
+    if (statusEl) statusEl.textContent = en ? 'Click / drag pin active' : 'Clic / glisser actif';
+    wxInitPlaceAutocomplete();
+  } catch (err) {
+    wxHandleGmpError(err);
+    if (statusEl) statusEl.textContent = en ? 'Map unavailable' : 'Carte indisponible';
+  }
 }
 
 function openWeatherDrawer() {
@@ -11113,6 +11569,8 @@ function openWeatherDrawer() {
   bar.setAttribute('aria-expanded', 'true');
   setT('wxExpandHint', isEn() ? 'Hide' : 'Masquer');
   wxRestartAutoCloseTimer();
+  wxEnsureGoogleMap();
+  wxInitPlaceAutocomplete();
 }
 
 function closeWeatherDrawer() {
@@ -11143,6 +11601,11 @@ function renderWeatherData(payload, opts = {}) {
   const aqiData = payload?.airQuality || null;
   const pollenData = payload?.pollen || null;
   const days = Array.isArray(payload?.forecastDays) ? payload.forecastDays : [];
+  const hours = Array.isArray(payload?.forecastHours) ? payload.forecastHours : [];
+  const alerts = Array.isArray(payload?.alerts) ? payload.alerts : [];
+  const elevM = wxNum(payload?.elevationM);
+  const tz = payload?.timeZone || null;
+  const cli = payload?.climateInsights || {};
 
   const placeLabel = loc.shortName || loc.locality || (en ? 'Current location' : 'Position actuelle');
   setT('wxLocLabel', placeLabel);
@@ -11151,17 +11614,52 @@ function renderWeatherData(payload, opts = {}) {
   if (WX.accuracyM != null) {
     setT('wxGpsAccuracy', en ? `GPS ±${Math.round(WX.accuracyM)}m` : `GPS temps réel ±${Math.round(WX.accuracyM)}m`);
   } else {
-    setT('wxGpsAccuracy', en ? 'Live weather coordinates' : 'Météo géolocalisée en direct');
+    setT('wxGpsAccuracy', en ? 'Exact pin coordinates' : 'Coordonnées exactes sur carte');
   }
 
-  if (payload?.coordinates?.lat != null && payload?.coordinates?.lng != null) {
-    wxSaveLoc(payload.coordinates.lat, payload.coordinates.lng, placeLabel);
+  const latNum = wxNum(payload?.coordinates?.lat);
+  const lngNum = wxNum(payload?.coordinates?.lng);
+  if (Number.isFinite(latNum) && Number.isFinite(lngNum)) {
+    wxSaveLoc(latNum, lngNum, placeLabel);
+    setT('wxCoordsBadge', `${latNum.toFixed(4)}°, ${lngNum.toFixed(4)}°`);
   }
+  const elevText = Number.isFinite(elevM) ? `${Math.round(elevM)} m` : '-- m';
+  setT('wxElevationBadge', `${en ? 'Elev.' : 'Alt.'} ${elevText}`);
+  setT('wxLocalTimeBadge', `${en ? 'Local' : 'Heure locale'} ${wxFormatLocalClock(tz)}`);
+  setT('wxClimateBadge', cli.climateZone || (en ? 'Temperate' : 'Tempéré'));
 
   const notice = $('wxPermissionNotice');
   if (notice && !opts.keepNotice) notice.hidden = true;
 
-  // Current weather (safe null checks so null never becomes 0)
+  // Severe Weather Alerts with mandatory authority attribution link
+  const alertsBox = $('wxAlertsBox');
+  if (alertsBox) {
+    if (!alerts.length) {
+      alertsBox.hidden = true;
+      alertsBox.innerHTML = '';
+    } else {
+      alertsBox.hidden = false;
+      alertsBox.innerHTML = alerts.slice(0, 3).map(al => {
+        const srcName = al?.dataSource?.name || al?.dataSource?.publisher || (en ? 'Official Weather Service' : 'Autorité météorologique officielle');
+        const srcHref = al?.dataSource?.authorityUri || '';
+        const srcHtml = srcHref
+          ? `<a href="${escapeHtml(srcHref)}" target="_blank" rel="noopener noreferrer">${escapeHtml(srcName)}</a>`
+          : escapeHtml(srcName);
+        return (
+          `<article class="wx-alert-item">` +
+            `<div class="wx-alert-head">` +
+              `<strong>⚠️ ${escapeHtml(al.title || al.eventType || (en ? 'Weather Alert' : 'Alerte Météo'))}${al.areaName ? ` · ${escapeHtml(al.areaName)}` : ''}</strong>` +
+              `<span class="wx-alert-sev mono">${escapeHtml(al.severity || 'ACTIVE')}</span>` +
+            `</div>` +
+            (al.description ? `<p class="wx-alert-desc">${escapeHtml(String(al.description).slice(0, 260))}</p>` : '') +
+            `<div class="wx-alert-src">${en ? 'Source' : 'Source officielle'} : ${srcHtml}</div>` +
+          `</article>`
+        );
+      }).join('');
+    }
+  }
+
+  // Current weather
   const isDay = cur?.isDaytime !== false;
   const tempNum = wxNum(cur?.temperature?.degrees);
   const feelsNum = wxNum(cur?.feelsLikeTemperature?.degrees);
@@ -11173,7 +11671,7 @@ function renderWeatherData(payload, opts = {}) {
   const humPct = wxNum(cur?.relativeHumidity);
   const rainPct = wxNum(cur?.precipitation?.probability?.percent);
   const cloudPct = wxNum(cur?.cloudCover);
-  const dewNum = wxNum(cur?.dewPoint?.degrees);
+  const dewNum = wxNum(cur?.dewPoint?.degrees != null ? cur.dewPoint.degrees : cli.dewPointC);
   const uvNum = wxNum(cur?.uvIndex);
   const uvInfo = wxClassifyUvRisk(uvNum);
 
@@ -11223,6 +11721,52 @@ function renderWeatherData(payload, opts = {}) {
   const rainStr = Number.isFinite(rainPct) ? `${Math.round(rainPct)}%` : '--%';
   const dewStr = Number.isFinite(dewNum) ? `${Math.round(dewNum)}°C` : '--°C';
   setT('wxHumSub', en ? `Rain ${rainStr} · Dew ${dewStr}` : `Pluie ${rainStr} · Rosée ${dewStr}`);
+
+  // Microclimate & Local Atmosphere card
+  const pressNum = wxNum(cli.pressureMb != null ? cli.pressureMb : cur?.airPressure?.meanSeaLevelMillibars);
+  const visNum = wxNum(cli.visibilityKm != null ? cli.visibilityKm : cur?.visibility?.distance);
+  setT('wxPressureVal', Number.isFinite(pressNum) ? `${Math.round(pressNum)} hPa` : '-- hPa');
+  setT('wxVisibilityVal', Number.isFinite(visNum) ? `${visNum.toFixed(1)} km` : '-- km');
+  setT('wxDewVal', dewStr);
+  setT('wxAltVal', elevText);
+  const pressNote = Number.isFinite(pressNum)
+    ? (pressNum >= 1020
+        ? (en ? 'High pressure (stable air mass).' : 'Régime anticyclonique (air stable).')
+        : pressNum <= 1005
+          ? (en ? 'Low pressure (unsettled system).' : 'Dépression active (temps changeant).')
+          : (en ? 'Standard barometric pressure.' : 'Pression atmosphérique standard.'))
+    : '';
+  setT(
+    'wxClimateDesc',
+    [cli.climateZone, tz?.id ? `TZ: ${tz.id}` : '', pressNote].filter(Boolean).join(' · ')
+      || (en ? 'Microclimate profile active.' : 'Profil microclimatique local actif.'),
+  );
+
+  // 24h Hourly Forecast
+  const hourlyGrid = $('wxHourlyGrid');
+  if (hourlyGrid) {
+    if (!hours.length) {
+      hourlyGrid.innerHTML = `<div class="muted" style="font-size:11px">${en ? 'Hourly forecast unavailable.' : 'Prévisions horaires indisponibles.'}</div>`;
+    } else {
+      hourlyGrid.innerHTML = hours.slice(0, 24).map((h, idx) => {
+        const hLbl = idx === 0 ? (en ? 'Now' : 'Maint.') : wxFormatHourLabel(h, idx, tz?.id);
+        const hTemp = wxNum(h?.temperature?.degrees);
+        const hRain = wxNum(h?.precipitation?.probability?.percent);
+        const hWind = wxWindToKmH(h?.wind?.speed);
+        const hDay = h?.isDaytime !== false;
+        const hSvg = wxConditionSvg(h?.weatherCondition, hDay);
+        return (
+          `<div class="wx-hour-item${idx === 0 ? ' is-now' : ''}">` +
+            `<span class="wx-hour-time mono">${escapeHtml(hLbl)}</span>` +
+            `<span class="wx-hour-ico" aria-hidden="true">${hSvg}</span>` +
+            `<strong class="wx-hour-temp mono">${Number.isFinite(hTemp) ? `${Math.round(hTemp)}°` : '--°'}</strong>` +
+            `<span class="wx-hour-meta mono">💧${Number.isFinite(hRain) ? `${Math.round(hRain)}%` : '0%'}</span>` +
+            `<span class="wx-hour-meta mono">${Number.isFinite(hWind) ? `${Math.round(hWind)}` : '--'} km/h</span>` +
+          `</div>`
+        );
+      }).join('');
+    }
+  }
 
   // Air quality
   const indexes = Array.isArray(aqiData?.indexes) ? aqiData.indexes : [];
@@ -11303,7 +11847,7 @@ function renderWeatherData(payload, opts = {}) {
     setT('wxPollenExplain', en ? 'Pollen telemetry unavailable for these coordinates.' : 'Données pollen non disponibles pour cette zone.');
   }
 
-  // 7-day (1-week) forecast
+  // 7-day forecast
   const weekGrid = $('wxWeekGrid');
   if (weekGrid) {
     if (!days.length) {
@@ -11354,6 +11898,16 @@ function renderWeatherData(payload, opts = {}) {
       }).join('');
     }
   }
+
+  // Keep Google Map marker & pin badge synchronized with selected spot
+  if (Number.isFinite(latNum) && Number.isFinite(lngNum)) {
+    const badgeTxt = Number.isFinite(tempNum) ? `${Math.round(tempNum)}°` : '°';
+    wxMoveMarkerAndPan(latNum, lngNum, Boolean(opts.fromSearch), opts.viewport || loc.viewport || null, badgeTxt);
+    const mapStatus = $('wxMapStatus');
+    if (mapStatus && WX.map) {
+      mapStatus.textContent = en ? 'Click / drag pin active' : 'Clic / glisser actif';
+    }
+  }
 }
 
 async function fetchWeatherByCoords(lat, lng, accuracyM = null, opts = {}) {
@@ -11368,7 +11922,7 @@ async function fetchWeatherByCoords(lat, lng, accuracyM = null, opts = {}) {
     try { data = await resp.json(); } catch {}
     if (seq !== WX.reqSeq) return;
     if (resp.status === 429 || data?.quotaExceeded) {
-      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+      wxTriggerQuotaBanner();
     }
     if (!data?.success) {
       const notice = $('wxPermissionNotice');
@@ -11416,7 +11970,7 @@ async function searchWeatherLocation(query) {
     let data = null;
     try { data = await resp.json(); } catch {}
     if (resp.status === 429 || data?.quotaExceeded) {
-      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+      wxTriggerQuotaBanner();
       return;
     }
     if (!data?.success) {
@@ -11427,8 +11981,9 @@ async function searchWeatherLocation(query) {
       }
       return;
     }
-    await fetchWeatherByCoords(data.lat, data.lng, null);
-    if (WX.isOpen) wxRestartAutoCloseTimer();
+    wxSetPinState(true);
+    wxMoveMarkerAndPan(data.lat, data.lng, true, data.viewport || null);
+    await fetchWeatherByCoords(data.lat, data.lng, null, { fromSearch: true, viewport: data.viewport || null });
   } catch {}
 }
 
@@ -11436,7 +11991,6 @@ function refreshWeatherGps(userTriggered = false) {
   const en = isEn();
   const saved = !userTriggered ? wxLoadSavedLoc() : null;
 
-  // On initial boot, immediately hydrate from saved location so metrics appear without delay
   if (!userTriggered && saved) {
     setT('wxLocLabel', saved.label || (en ? 'Loading weather…' : 'Chargement météo…'));
     fetchWeatherByCoords(saved.lat, saved.lng, null);
@@ -11448,8 +12002,8 @@ function refreshWeatherGps(userTriggered = false) {
       if (notice) {
         notice.hidden = false;
         notice.textContent = en
-          ? 'Browser GPS unavailable. Showing approximate location — search a city above if needed.'
-          : 'GPS navigateur indisponible. Position approximative affichée — saisissez votre ville ci-dessus si besoin.';
+          ? 'Browser GPS unavailable. Click anywhere on the map or search a city above.'
+          : 'GPS navigateur indisponible. Cliquez sur la carte ou recherchez un lieu ci-dessus.';
       }
     }
     if (!saved) fetchWeatherAutoFallback(userTriggered);
@@ -11464,8 +12018,8 @@ function refreshWeatherGps(userTriggered = false) {
     pos => {
       const c = pos?.coords;
       if (c && Number.isFinite(c.latitude) && Number.isFinite(c.longitude)) {
-        fetchWeatherByCoords(c.latitude, c.longitude, Number.isFinite(c.accuracy) ? c.accuracy : null);
-        if (userTriggered && WX.isOpen) wxRestartAutoCloseTimer();
+        fetchWeatherByCoords(c.latitude, c.longitude, Number.isFinite(c.accuracy) ? c.accuracy : null, { fromSearch: userTriggered });
+        if (userTriggered && WX.isOpen && !WX.pinned) wxRestartAutoCloseTimer();
       }
     },
     err => {
@@ -11476,11 +12030,11 @@ function refreshWeatherGps(userTriggered = false) {
           notice.hidden = false;
           notice.textContent = denied
             ? (en
-                ? 'GPS permission blocked in browser/frame. Search your city above to switch location.'
-                : 'Géolocalisation bloquée par le navigateur. Recherchez votre ville ci-dessus pour changer de lieu.')
+                ? 'GPS blocked in browser/frame. Click any point on the Google Map or search your city above.'
+                : 'Géolocalisation bloquée. Cliquez directement sur la carte Google Maps ou recherchez votre ville ci-dessus.')
             : (en
-                ? 'Unable to acquire GPS fix right now. Showing fallback location — search a city above.'
-                : 'Signal GPS indisponible pour le moment. Météo affichée — recherchez votre ville ci-dessus.');
+                ? 'Unable to acquire GPS fix right now. Use the map or search box above.'
+                : 'Signal GPS indisponible pour le moment. Utilisez la carte interactive ou la recherche ci-dessus.');
         }
       }
       if (!saved && !WX.data) {
@@ -11499,12 +12053,21 @@ function initWeatherStudio() {
   window.addEventListener('gmp-quota-exceeded', () => {
     const banner = $('gmpQuotaBanner');
     if (banner) banner.hidden = false;
+    const slot = $('wxPlaceAutocompleteSlot');
+    const form = $('wxSearchForm');
+    if (slot) slot.hidden = true;
+    if (form) form.hidden = false;
   });
 
   const bar = $('weatherTopBar');
   const wrap = $('weatherTopWrap');
+  const drawer = $('weatherDetailDrawer');
   const btnClose = $('btnWxClose');
   const btnGps = $('btnWxGpsRefresh');
+  const btnPin = $('btnWxPin');
+  const btnMapToggle = $('btnWxMapToggle');
+  const btnRecenter = $('btnWxRecenter');
+  const mapShell = $('wxMapShell');
   const form = $('wxSearchForm');
   const input = $('wxSearchInput');
 
@@ -11516,24 +12079,77 @@ function initWeatherStudio() {
     setT('wxHumLbl', 'Humidity');
     setT('wxAqiKicker', 'AIR QUALITY');
     setT('wxPollenKicker', 'POLLEN ALLERGY');
+    setT('wxClimateKicker', 'LOCAL CLIMATE & ATMOSPHERE');
+    setT('wxPressureLbl', 'Pressure');
+    setT('wxVisibilityLbl', 'Visibility');
+    setT('wxDewLbl', 'Dew point');
+    setT('wxAltLbl', 'Elevation');
+    setT('wxHourlyTitle', 'Hourly forecast (24h)');
+    setT('wxHourlyMeta', 'Temp · Rain · Wind');
     setT('wxWeekTitle', '1-Week Detailed Forecast (7 Days)');
     setT('wxWeekMeta', 'Temp · Condition · Wind km/h · UV · Humidity · Pollen (D1–D5)');
+    if (btnPin) btnPin.textContent = '📌 Pin';
+    if (btnMapToggle) btnMapToggle.textContent = '🗺️ Map';
+    if (btnRecenter) btnRecenter.textContent = '🎯 Center';
     if (input) input.placeholder = 'Search city / address…';
   }
 
   if (bar) bar.addEventListener('click', toggleWeatherDrawer);
   if (btnClose) btnClose.addEventListener('click', closeWeatherDrawer);
   if (btnGps) btnGps.addEventListener('click', () => refreshWeatherGps(true));
+  if (btnPin) btnPin.addEventListener('click', () => wxSetPinState(!WX.pinned));
+  if (btnMapToggle && mapShell) {
+    btnMapToggle.addEventListener('click', () => {
+      WX.mapVisible = !WX.mapVisible;
+      mapShell.hidden = !WX.mapVisible;
+      btnMapToggle.setAttribute('aria-pressed', WX.mapVisible ? 'true' : 'false');
+      if (WX.mapVisible) wxEnsureGoogleMap();
+    });
+  }
+  if (btnRecenter) {
+    btnRecenter.addEventListener('click', () => {
+      if (WX.coords && WX.map) {
+        WX.map.panTo(WX.coords);
+        WX.map.setZoom(13);
+      }
+    });
+  }
+  document.querySelectorAll('.wx-map-type[data-map-type]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const mType = btn.getAttribute('data-map-type') || 'roadmap';
+      WX.mapType = mType;
+      document.querySelectorAll('.wx-map-type[data-map-type]').forEach(b => b.classList.toggle('is-active', b === btn));
+      if (WX.map && typeof WX.map.setMapTypeId === 'function') {
+        WX.map.setMapTypeId(mType);
+      }
+    });
+  });
+
+  if (drawer) {
+    drawer.addEventListener('mouseenter', () => {
+      if (!WX.isOpen) return;
+      WX.pausedForInput = true;
+      wxClearTimers();
+      wxSyncTimerBadges();
+    });
+    drawer.addEventListener('mouseleave', () => {
+      if (!WX.isOpen || WX.pinned) return;
+      const activeInDrawer = drawer.contains(document.activeElement);
+      if (activeInDrawer) return;
+      WX.pausedForInput = false;
+      wxRestartAutoCloseTimer();
+    });
+  }
+
   if (form && input) {
     input.addEventListener('focus', () => {
       WX.pausedForInput = true;
       wxClearTimers();
-      const fill = $('wxAutoTimerFill');
-      if (fill) fill.classList.remove('is-running');
+      wxSyncTimerBadges();
     });
     input.addEventListener('blur', () => {
       WX.pausedForInput = false;
-      if (WX.isOpen) wxRestartAutoCloseTimer();
+      if (WX.isOpen && !WX.pinned) wxRestartAutoCloseTimer();
     });
     form.addEventListener('submit', ev => {
       ev.preventDefault();
@@ -11543,7 +12159,7 @@ function initWeatherStudio() {
   }
 
   document.addEventListener('click', ev => {
-    if (WX.isOpen && wrap && !wrap.contains(ev.target)) {
+    if (WX.isOpen && !WX.pinned && wrap && !wrap.contains(ev.target)) {
       closeWeatherDrawer();
     }
   });

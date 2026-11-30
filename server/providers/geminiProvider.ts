@@ -183,7 +183,13 @@ async function transcribeSingleWindow(params: {
               },
             },
             {
-              text: `Transcribe the vocals/lyrics heard in this audio clip (clip duration: ${winDur.toFixed(2)}s, language hint: ${params.langHint || 'auto'}). Keep original sung language(s) verbatim without translating. Mark unintelligible passages as [UNCLEAR] and instrumental-only sections as [INSTRUMENTAL]. Do not hallucinate lyrics.`,
+              text: `Listen closely as a specialized multilingual SINGING & SPEECH recognition model (clip duration: ${winDur.toFixed(2)}s, language hint: ${params.langHint || 'auto'}).
+LINGUISTIC PRECISION RULES:
+- Transcribe EVERY sung or spoken phrase verbatim in its exact original language(s) & native script (French, Mandarin/Cantonese Chinese Simplified or Traditional, English, Japanese, Korean, Spanish, etc.). Preserve mid-song or mid-line code-switching without translating.
+- FRENCH: Preserve elisions/apostrophes (j'ai, t'aime, qu'on, c'est, l'ombre, d'un, jusqu'à), full accents & ligatures (é, è, ê, ë, à, â, ç, ù, û, î, ï, ô, œ), and resolve sung liaisons naturally without merging words.
+- CHINESE (简体/繁體): Output crisp continuous Hanzi without spurious spaces between characters; choose contextually accurate tonal homophones matching poetic lyrics (e.g. 在/再, 的/得/地, 他/她/它, 心/星).
+- ENGLISH: Preserve authentic singing contractions (I'm, don't, won't, 'cause, gonna, wanna, runnin') cleanly.
+- Mark pure instrumental passages as [INSTRUMENTAL]. If a phrase is masked/inaudible, mark [UNCLEAR] instead of inventing words.`,
             },
           ],
         },
@@ -205,7 +211,8 @@ async function transcribeSingleWindow(params: {
             },
           },
           {
-            text: `Given this verbatim transcript and audio clip (clip duration ${winDur.toFixed(2)}s starting at 0.000s relative to this clip), organize it into chronological lyric lines with estimated phrase [start, end] seconds strictly within [0, ${winDur.toFixed(2)}].
+            text: `Given this verbatim singing transcript and audio clip (clip duration ${winDur.toFixed(2)}s starting at 0.000s relative to this clip), organize it into chronological karaoke lyric lines with accurate vocal onset [start, end] seconds strictly within [0, ${winDur.toFixed(2)}].
+Verify French diacritics/elisions, Chinese Simplified/Traditional consistency & homophones, English contractions, and multilingual code-switching.
 Transcript:
 ${transcriptText || '[No clear lyrics detected]'}
 

@@ -76,6 +76,15 @@ const FR_UNAMBIGUOUS_FIXES: Record<string, string> = {
   nen: "n'en",
   lenfer: "l'enfer",
   lautre: "l'autre",
+  nimporte: "n'importe",
+  jusquau: "jusqu'au",
+  dautres: "d'autres",
+  quun: "qu'un",
+  quune: "qu'une",
+  cetaient: "c'étaient",
+  cetait: "c'était",
+  taura: "t'aura",
+  maura: "m'aura",
 
   // Ligatures & unambiguous French diacritics / common typos
   coeur: 'cœur',
@@ -243,6 +252,10 @@ const FR_UNAMBIGUOUS_FIXES: Record<string, string> = {
   paraitre: 'paraître',
   disparaitre: 'disparaître',
   apparaitre: 'apparaître',
+  meme: 'même',
+  memes: 'mêmes',
+  apres: 'après',
+  aupres: 'auprès',
 };
 
 // French context-only words (avoid touching valid English words like "mere", "scene", "fate", "creation")
@@ -252,8 +265,6 @@ const FR_CONTEXT_ONLY_FIXES: Record<string, string> = {
   fetes: 'fêtes',
   tete: 'tête',
   tetes: 'têtes',
-  meme: 'même',
-  memes: 'mêmes',
   ame: 'âme',
   ames: 'âmes',
   grace: 'grâce',
@@ -262,9 +273,7 @@ const FR_CONTEXT_ONLY_FIXES: Record<string, string> = {
   frere: 'frère',
   freres: 'frères',
   tres: 'très',
-  apres: 'après',
   pres: 'près',
-  aupres: 'auprès',
   scene: 'scène',
   scenes: 'scènes',
   creation: 'création',
@@ -298,6 +307,8 @@ const EN_FIXES: Record<string, string> = {
   shouldnt: "shouldn't",
   havent: "haven't",
   hasnt: "hasn't",
+  aint: "ain't",
+  imma: "I'mma",
   youre: "you're",
   youve: "you've",
   youll: "you'll",
@@ -372,24 +383,26 @@ function applyCasePattern(template: string, replacement: string): string {
   return replacement;
 }
 
-function looksFrenchLine(line: string, langHint = 'auto'): boolean {
+export function looksFrenchLine(line: string, langHint = 'auto'): boolean {
   const h = String(langHint || 'auto').toLowerCase();
   if (h.startsWith('fr')) return true;
   const s = ` ${String(line || '').toLowerCase()} `;
   if (/[éèêëàâçùûüîïôœ]/.test(s)) return true;
-  if (/\b(?:je|tu|il|elle|nous|vous|ils|elles|mon|ton|son|ma|ta|sa|mes|tes|ses|le|la|les|un|une|des|dans|avec|pour|sur|sous|sans|mais|comme|quand|tout|tous|est|suis|etre|cest|jai|coeur|lumiere|amour|chanson|voix|nuit|jour|rien|toujours|jamais)\b/.test(s)) {
+  if (/\b(?:je|tu|il|elle|nous|vous|ils|elles|mon|ton|son|ma|ta|sa|mes|tes|ses|le|la|les|un|une|des|dans|avec|pour|sur|sous|sans|mais|comme|quand|tout|tous|est|suis|etre|cest|jai|coeur|lumiere|amour|chanson|voix|nuit|jour|rien|toujours|jamais|parce|encore|alors|avant|apres|demain|hier|soleil|etoile|ciel|coeurs|mer|reve|reves)\b/.test(s)) {
     return true;
   }
+  if (/(?:^|\s)[cdjlmnst]['’][a-zà-ÿ]/i.test(s)) return true;
   return false;
 }
 
-function looksEnglishLine(line: string, langHint = 'auto'): boolean {
+export function looksEnglishLine(line: string, langHint = 'auto'): boolean {
   const h = String(langHint || 'auto').toLowerCase();
   if (h.startsWith('en')) return true;
   const s = ` ${String(line || '').toLowerCase()} `;
-  if (/\b(?:i|you|we|they|the|and|with|for|from|this|that|your|my|our|love|night|heart|song|voice|feel|know|never|always|when|where|what|dont|cant|wont|youre|thats|im)\b/.test(s)) {
+  if (/\b(?:i|you|we|they|the|and|with|for|from|this|that|your|my|our|love|night|heart|song|voice|feel|know|never|always|when|where|what|dont|cant|wont|youre|thats|im|gonna|wanna|gotta|aint|cause|through|forever|together|tonight|breath|dreams)\b/.test(s)) {
     return true;
   }
+  if (/\b(?:i['’]m|don['’]t|can['’]t|won['’]t|you['’]re|it['’]s|we['’]re|they['’]re)\b/i.test(s)) return true;
   return false;
 }
 
@@ -397,12 +410,16 @@ export function detectLyricsLanguage(lines: string[], hintLang = 'auto'): string
   const h = String(hintLang || 'auto').trim();
   if (h && h !== 'auto' && h !== 'multi') return h;
   const joined = lines.join('\n');
-  if (containsHanzi(joined)) return detectMandarinScript(joined);
-  if (/[\u3040-\u30ff]/.test(joined)) return 'ja';
-  if (/[\uac00-\ud7af]/.test(joined)) return 'ko';
+  const hasZh = containsHanzi(joined);
   const frHits = lines.filter(l => looksFrenchLine(l, 'auto')).length;
   const enHits = lines.filter(l => looksEnglishLine(l, 'auto')).length;
-  if (frHits > 0 && enHits > 0 && Math.abs(frHits - enHits) <= 1) return 'multi';
+  if (hasZh) {
+    if (frHits >= 2 || enHits >= 2) return 'multi';
+    return detectMandarinScript(joined);
+  }
+  if (/[\u3040-\u30ff]/.test(joined)) return 'ja';
+  if (/[\uac00-\ud7af]/.test(joined)) return 'ko';
+  if (frHits > 0 && enHits > 0 && Math.abs(frHits - enHits) <= Math.max(1, Math.floor((frHits + enHits) * 0.35))) return 'multi';
   if (frHits >= enHits && frHits > 0) return 'fr';
   if (enHits > 0) return 'en';
   return 'auto';

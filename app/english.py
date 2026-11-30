@@ -56,6 +56,8 @@ BODY = {
     'aria-label="音声・歌詞同期ツール"': 'aria-label="Voice and lyrics synchronization"',
     'title="AI听音识词：自动分析歌曲音频，多语言（中文、法文、英文等）识别人声歌词并即时同步到视频"': 'title="AI Transcribe Lyrics: listens to the full song, detects language, transcribes lyrics and aligns every word"',
     '<span id="btnAiTranscribeLbl" class="ai-btn-lbl">AI 识词与同步</span>': '<span id="btnAiTranscribeLbl" class="ai-btn-lbl">AI Transcribe Lyrics</span>',
+    'FR · 中文 (简/繁) · EN · Mix · Isolation vocale &amp; alignement 10 ms': 'FR · 中文 (简/繁) · EN · Mix · Vocal isolation &amp; 10 ms word sync',
+    'aria-label="Annuler l\'analyse IA"': 'aria-label="Cancel AI transcription"',
     'title="根据歌声人声起始瞬间，自动精准同步各行歌词"': 'title="Voice Sync: align lyric lines and words precisely to the singing voice"',
     '<span id="btnVocalSyncLbl" class="ai-btn-lbl">人声同步</span>': '<span id="btnVocalSyncLbl" class="ai-btn-lbl">Voice Sync</span>',
     '<button id="btnVoiceDictate" type="button" class="ghost" aria-pressed="false" title="リアルタイム音声認識：マイクで歌や音声を認識して即座に歌詞化・同期します">🎙️ ライブ音声認識</button>': '<button id="btnVoiceDictate" type="button" class="ghost" aria-pressed="false" title="Instant live microphone voice recognition: sing or speak to generate time-synced lyrics">🎙️ Live Voice Mic</button>',
@@ -188,8 +190,23 @@ BODY = {
     'このカットをシャッフル': 'Shuffle this cut',
     'このカットをおまかせ': 'Randomise this cut',
     'このカットをおまかせ': 'Randomize this cut',
-
-
+    'title="Garder le panneau météo ouvert pendant l\'exploration sur la carte">📌 Épingler</button>': 'title="Keep weather panel open while exploring the map">📌 Pin</button>',
+    'title="Afficher ou masquer la carte interactive Google Maps">🗺️ Carte</button>': 'title="Show or hide the interactive Google Map">🗺️ Map</button>',
+    'aria-label="Type de carte Google Maps"': 'aria-label="Google Map type"',
+    'data-map-type="roadmap">Plan</button>': 'data-map-type="roadmap">Map</button>',
+    'data-map-type="hybrid">Satellite</button>': 'data-map-type="hybrid">Satellite</button>',
+    'data-map-type="terrain">Relief</button>': 'data-map-type="terrain">Terrain</button>',
+    'title="Recentrer la carte sur le repère météo">🎯 Centrer</button>': 'title="Center map on the weather pin">🎯 Center</button>',
+    '<span id="wxMapStatus" class="wx-map-status mono muted">Carte prête</span>': '<span id="wxMapStatus" class="wx-map-status mono muted">Map ready</span>',
+    'Cliquez ou glissez le repère sur n’importe quel endroit précis (ville, quartier, sommet, littoral) pour obtenir la météo et le climat exacts.': 'Click or drag the pin onto any exact spot (city, neighborhood, peak, coast) for precise hyperlocal weather & climate.',
+    'CLIMAT &amp; ATMOSPHÈRE LOCALE': 'LOCAL CLIMATE &amp; ATMOSPHERE',
+    '<span class="wx-mini-lbl muted" id="wxPressureLbl">Pression</span>': '<span class="wx-mini-lbl muted" id="wxPressureLbl">Pressure</span>',
+    '<span class="wx-mini-lbl muted" id="wxVisibilityLbl">Visibilité</span>': '<span class="wx-mini-lbl muted" id="wxVisibilityLbl">Visibility</span>',
+    '<span class="wx-mini-lbl muted" id="wxDewLbl">Point de rosée</span>': '<span class="wx-mini-lbl muted" id="wxDewLbl">Dew point</span>',
+    '<span class="wx-mini-lbl muted" id="wxAltLbl">Altitude</span>': '<span class="wx-mini-lbl muted" id="wxAltLbl">Elevation</span>',
+    'Profil climatique et microclimat calculés selon la latitude, l’altitude et la pression locale.': 'Microclimate profile computed from exact coordinates, terrain elevation and local pressure.',
+    '<strong id="wxHourlyTitle">Prévisions heure par heure (24h)</strong>': '<strong id="wxHourlyTitle">Hourly forecast (24h)</strong>',
+    '<span id="wxHourlyMeta" class="muted mono">Temp. · Pluie · Vent</span>': '<span id="wxHourlyMeta" class="muted mono">Temp · Rain · Wind</span>',
 }
 
 UI = {

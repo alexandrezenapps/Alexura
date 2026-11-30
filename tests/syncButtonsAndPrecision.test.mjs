@@ -179,3 +179,120 @@ test('About button (#btnTerms) and modal (#termsDlg) render clean informative UI
   assert.match(ui, /\$?\('btnTermsNotice'\)\.addEventListener\('click'[\s\S]*?openNotice\(\)/);
 });
 
+test('Multilingual AI post-processor repairs FR/ZH/EN orthography, syncs word tokens, detects code-switching, and filters hallucinations', async () => {
+  const { postProcessTranscribedLines, classifyLineLanguage } = await import(
+    '../server/services/aiTranscriptionPostProcessor.ts'
+  );
+
+  const res = postProcessTranscribedLines({
+    langHint: 'auto',
+    qualityConditions: { isNoisy: true, isReverberated: false, isDistorted: false, hasOverlappingSingers: false },
+    lines: [
+      {
+        start: 1.0,
+        end: 3.2,
+        text: 'jai rever dans la lumiere',
+        recognitionConfidence: 0.92,
+        alignmentConfidence: 0.9,
+        words: [
+          { text: 'jai', start: 1.0, end: 1.4, recognitionConfidence: 0.9, alignmentConfidence: 0.9 },
+          { text: 'rever', start: 1.4, end: 1.95, recognitionConfidence: 0.9, alignmentConfidence: 0.9 },
+          { text: 'dans', start: 1.95, end: 2.3, recognitionConfidence: 0.9, alignmentConfidence: 0.9 },
+          { text: 'la', start: 2.3, end: 2.55, recognitionConfidence: 0.9, alignmentConfidence: 0.9 },
+          { text: 'lumiere', start: 2.55, end: 3.2, recognitionConfidence: 0.9, alignmentConfidence: 0.9 },
+        ],
+      },
+      {
+        start: 3.4,
+        end: 5.0,
+        text: 'Sous-titres réalisés par la communauté Amara.org',
+        recognitionConfidence: 0.4,
+        words: [],
+      },
+      {
+        start: 5.1,
+        end: 7.4,
+        text: '我 在 星 光 里 奔 跑',
+        recognitionConfidence: 0.91,
+        alignmentConfidence: 0.88,
+        words: [
+          { text: '我', start: 5.1, end: 5.4, recognitionConfidence: 0.9, alignmentConfidence: 0.9 },
+        ],
+      },
+      {
+        start: 7.6,
+        end: 9.8,
+        text: 'dont say youre gonna stop now',
+        recognitionConfidence: 0.55,
+        alignmentConfidence: 0.5,
+        words: [
+          { text: 'dont', start: 7.6, end: 8.0, recognitionConfidence: 0.55, alignmentConfidence: 0.5 },
+          { text: 'say', start: 8.0, end: 8.4, recognitionConfidence: 0.55, alignmentConfidence: 0.5 },
+          { text: 'youre', start: 8.4, end: 8.85, recognitionConfidence: 0.55, alignmentConfidence: 0.5 },
+          { text: 'gonna', start: 8.85, end: 9.25, recognitionConfidence: 0.55, alignmentConfidence: 0.5 },
+          { text: 'stop', start: 9.25, end: 9.55, recognitionConfidence: 0.55, alignmentConfidence: 0.5 },
+          { text: 'now', start: 9.55, end: 9.8, recognitionConfidence: 0.55, alignmentConfidence: 0.5 },
+        ],
+      },
+      {
+        start: 10.0,
+        end: 11.5,
+        text: '请不吝点赞 谢谢观看',
+        recognitionConfidence: 0.3,
+        words: [],
+      },
+    ],
+  });
+
+  assert.equal(res.filteredHallucinationCount, 2, 'Should strip FR and ZH ASR hallucinations');
+  assert.equal(res.lines.length, 3);
+  assert.equal(res.primaryLanguage, 'multi');
+  assert.ok(res.detectedLanguages.includes('fr'));
+  assert.ok(res.detectedLanguages.includes('zh-Hans'));
+  assert.ok(res.detectedLanguages.includes('en'));
+
+  // French orthography fix propagated into both text and word tokens while keeping acoustic timings
+  const frLine = res.lines[0];
+  assert.match(frLine.text, /^J['’]ai rêver? dans la lumière$/i);
+  assert.equal(frLine.words.length, 5);
+  assert.equal(frLine.words[4].text, 'lumière');
+  assert.equal(frLine.words[4].start, 2.55);
+  assert.equal(frLine.words[4].end, 3.2);
+  assert.ok(frLine.recognitionConfidence <= 0.98, 'Honest confidence cap < 1.0 under noise');
+
+  // Chinese spaces collapsed and words resynchronized at Hanzi level
+  const zhLine = res.lines[1];
+  assert.equal(zhLine.text, '我在星光里奔跑');
+  assert.equal(zhLine.words.map((w) => w.text).join(''), '我在星光里奔跑');
+  assert.equal(classifyLineLanguage('我在星光里奔跑'), 'zh-Hans');
+  assert.equal(classifyLineLanguage('讓夜風吹過你的夢境'), 'zh-Hant');
+
+  // English contractions fixed and low confidence flagged for review
+  const enLine = res.lines[2];
+  assert.match(enLine.text, /don['’]t/i);
+  assert.match(enLine.text, /you['’]re/i);
+  assert.equal(enLine.reviewRequired, true);
+  assert.ok(res.reviewRequiredCount >= 1);
+});
+
+test('AI transcription studio markup and client pipeline integrate #btnAiLangTag, telemetry, cancel control, and multilingual auto-detect', () => {
+  const bodyHtml = readText('app/body.html');
+  const ui = readText('src/12_ui.js');
+  const audioJs = readText('src/10_audio.js');
+
+  assert.match(bodyHtml, /id="btnAiLangTag"/);
+  assert.match(bodyHtml, /id="aiDetectCapabilities"/);
+  assert.match(bodyHtml, /id="aiProgressTime"/);
+  assert.match(bodyHtml, /id="aiProgressMeta"/);
+  assert.match(bodyHtml, /id="btnCancelAiTranscribe"/);
+
+  assert.match(ui, /function syncAiLangTag\(\)/);
+  assert.match(ui, /btnCancelAiTranscribe/);
+  assert.match(ui, /aiProgressTime/);
+  assert.match(ui, /aiProgressMeta/);
+  assert.doesNotMatch(ui, /if\s*\(\/\[\\u4e00-\\u9fff\]\/\.test\(hintTxt\)\)\s*lang\s*=\s*'zh-Hans'/);
+  assert.match(audioJs, /qualityConditions:\s*prep\.qualityConditions/);
+  assert.match(audioJs, /postProcessing:\s*\{/);
+});
+
+

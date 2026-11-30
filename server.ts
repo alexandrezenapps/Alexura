@@ -13,6 +13,7 @@ import {
 } from './server/services/whisperEngine.ts';
 import { analyzeAndFixOrthography } from './server/services/lyricSpellReconciler.ts';
 import { reconcileAndReformulateLyrics } from './server/services/aiLyricReformulator.ts';
+import { postProcessTranscribedLines } from './server/services/aiTranscriptionPostProcessor.ts';
 import {
   remapAnalysisTimestampToOriginal,
   validateAnalysisSegmentMapping,
@@ -120,6 +121,32 @@ async function withApiTimeout<T>(promise: Promise<T>, timeoutMs: number, label: 
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+async function withTransientRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let lastErr: any;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (err: any) {
+      lastErr = err;
+      const msg = String(err?.message || err || '').toLowerCase();
+      const code = Number(err?.code || err?.statusCode || 0);
+      const nonRetryable =
+        code === 400 ||
+        code === 401 ||
+        code === 403 ||
+        code === 404 ||
+        msg.includes('billing') ||
+        msg.includes('free tier') ||
+        msg.includes('permission_denied') ||
+        msg.includes('api_key_invalid');
+      if (attempt >= maxRetries || nonRetryable) throw err;
+      const delayMs = 450 * Math.pow(2, attempt) + Math.floor(Math.random() * 180);
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
+  }
+  throw lastErr;
 }
 
 // Service health & integration capabilities endpoint
@@ -1089,6 +1116,7 @@ async function runWhisperFallbackPipeline(
     chunkStartSec,
     chunkDurationSec,
     duration,
+    qualityConditions,
   } = body || {};
 
   const offsetSec = Math.max(0, Number(chunkStartSec) || 0);
@@ -1100,6 +1128,7 @@ async function runWhisperFallbackPipeline(
     lang: lang || 'auto',
     chunkStartSec: offsetSec,
     chunkDurationSec: winDur,
+    qualityConditions: qualityConditions || {},
     onProgress,
   });
 
@@ -1149,6 +1178,7 @@ async function runSingingTranscriptionPipeline(
     chunkStartSec,
     chunkDurationSec,
     preprocessingSummary,
+    qualityConditions,
     vocalSegments,
   } = body || {};
 
@@ -1161,7 +1191,8 @@ async function runSingingTranscriptionPipeline(
   }
   const sepNorm = normalizeBase64Audio(rawSep);
   const separatedVocalBase64 = sepNorm === '__TOO_LARGE__' ? '' : sepNorm;
-  const cleanBody = { ...body, audioBase64, separatedVocalBase64 };
+  const qCond = qualityConditions || preprocessingSummary?.qualityConditions || {};
+  const cleanBody = { ...body, audioBase64, separatedVocalBase64, qualityConditions: qCond };
 
   // If Cloud Gemini is unconfigured, run self-hosted Neural Whisper + FFmpeg Vocal Isolation directly
   if (!ai) {
@@ -1187,6 +1218,17 @@ async function runSingingTranscriptionPipeline(
     const segHint = cleanSegments.length
       ? `\nDetected acoustic vocal windows in this clip (relative seconds): ${cleanSegments.slice(0, 18).map((s: any) => `${s.start}-${s.end}`).join(', ')}.`
       : '';
+    const qNote =
+      qCond?.isNoisy || qCond?.isReverberated || qCond?.hasOverlappingSingers || qCond?.isDistorted
+        ? `\nAcoustic conditions: ${[
+            qCond.isNoisy ? 'background_noise' : '',
+            qCond.isReverberated ? 'heavy_reverb' : '',
+            qCond.hasOverlappingSingers ? 'overlapping_harmonies' : '',
+            qCond.isDistorted ? 'clipped_mix' : '',
+          ]
+            .filter(Boolean)
+            .join(', ')}.`
+        : '';
     const transcribeParts: any[] = [
       {
         inlineData: {
@@ -1195,21 +1237,25 @@ async function runSingingTranscriptionPipeline(
         },
       },
       {
-        text: `Listen carefully to this audio recording as a specialized multilingual SINGING & SPEECH recognition model (format: ${audioFormat || 'audio'}, original sample rate: ${sampleRate || 'unknown'}Hz, window duration: ${winDur}s${separatedVocalBase64 ? ', vocal-enhanced stem provided' : ''}).${segHint}
-1. Process actual SINGING voices (sustained notes, vibrato, melisma, high belting, rap, spoken intros/outros) AND clear speech, NOT just casual conversation cadence.
-2. Output EVERY sung or spoken line verbatim on its own line in its exact original language & native script (English, French, Chinese Mandarin/Cantonese, Spanish, German, Japanese, Korean, Italian, Portuguese, etc.; hint: ${lang && lang !== 'auto' && lang !== 'multi' ? lang : 'auto-detect multilingual & code-switching'}).
-3. NEVER translate lyrics during transcription. Preserve contractions, French accents, CJK characters, ad-libs, and ALL repeated choruses accurately.
-4. Keep line breaks matched to natural sung phrasing so each line is crisp and ready for karaoke synchronization.
-5. Mark pure non-vocal instrumental passages as [INSTRUMENTAL]. If a brief phrase is genuinely masked/inaudible, mark [UNCLEAR] instead of inventing words.`,
+        text: `Listen carefully to this audio recording as a specialized multilingual SINGING & SPEECH recognition model (format: ${audioFormat || 'audio'}, original sample rate: ${sampleRate || 'unknown'}Hz, window duration: ${winDur}s${separatedVocalBase64 ? ', vocal-enhanced stem provided' : ''}).${segHint}${qNote}
+1. Process actual SINGING voices (sustained vowels, vibrato, melisma, high belting, rap, spoken intros/outros) AND clear speech, NOT just casual conversation cadence.
+2. Output EVERY sung or spoken line verbatim on its own line in its EXACT original language & native script (French, Mandarin/Cantonese Chinese Simplified or Traditional, English, Spanish, German, Japanese, Korean, Italian, Portuguese, etc.; hint: ${lang && lang !== 'auto' && lang !== 'multi' ? lang : 'auto-detect multilingual & code-switching'}). NEVER translate lyrics.
+3. FRENCH PRECISION: Keep all elisions & apostrophes (j'ai, t'aime, qu'on, c'est, l'ombre, d'un, jusqu'à), mandatory accents & ligatures (é, è, ê, ë, à, â, ç, ù, û, î, ï, ô, œ), and distinguish sung homophones contextually (et/est, ces/ses/c'est/s'est, son/sont, on/ont, sans/s'en, où/ou). Resolve sung liaisons cleanly.
+4. CHINESE PRECISION (简体/繁體): Output pure continuous Hanzi with ZERO spaces between Chinese characters; resolve tonal homophones accurately using poetic lyric context (在/再, 的/得/地, 他/她/它, 做/作, 像/象, 心/星, 已/以); stay consistent in Simplified (zh-Hans) or Traditional (zh-Hant) unless mixed intentionally.${lang === 'zh-Hans' ? ' Strictly use Simplified Chinese (简体中文).' : lang === 'zh-Hant' ? ' Strictly use Traditional Chinese (繁體中文).' : ''}
+5. ENGLISH PRECISION: Preserve natural singing contractions & reductions faithfully (I'm, don't, won't, 'cause, gonna, wanna, runnin') without hallucinating extra syllables.
+6. CODE-SWITCHING: Preserve seamless transitions between French, Chinese, and English within the same song or same phrase accurately.
+7. Mark pure non-vocal instrumental passages as [INSTRUMENTAL]. If a phrase is genuinely masked/inaudible, mark [UNCLEAR] instead of inventing words.`,
       },
     ];
-    const transcribeResp = await withApiTimeout(
-      ai.models.generateContent({
-        model: 'gemini-3.5-transcribe',
-        contents: transcribeParts,
-      }),
-      45000,
-      'gemini_transcribe_vocals',
+    const transcribeResp = await withTransientRetry(() =>
+      withApiTimeout(
+        ai!.models.generateContent({
+          model: 'gemini-3.5-transcribe',
+          contents: transcribeParts,
+        }),
+        45000,
+        'gemini_transcribe_vocals',
+      ),
     );
     vocalTranscript = String(transcribeResp.text || '').trim();
     if (vocalTranscript) {
@@ -1238,21 +1284,21 @@ async function runSingingTranscriptionPipeline(
   const segAnchorText = cleanSegments.length
     ? `\nAcoustic vocal intervals (rel sec): ${cleanSegments.slice(0, 24).map((s: any) => `[${s.start}..${s.end}]`).join(', ')}.`
     : '';
-  const alignPrompt = `You are a singing-aware forced-alignment phonetician and lyric validator executing Stages 4-6.
-Analyze the original mix${separatedVocalBase64 ? ' AND center-vocal stem' : ''}.${vocalTranscript ? `\n\nStage 3 verbatim singing transcript (verify and align accurately):\n${vocalTranscript}\n` : ''}${stage1Hint}${segAnchorText}
+  const alignPrompt = `You are a multilingual singing-aware forced-alignment phonetician and lyric validator executing Stages 4-6.
+Analyze the original mix${separatedVocalBase64 ? ' AND center-vocal stem' : ''}.${vocalTranscript ? `\n\nStage 3 verbatim singing transcript (verify French/Chinese/English orthography, resolve homophones against the singing audio, and align every token accurately):\n${vocalTranscript}\n` : ''}${stage1Hint}${segAnchorText}
 Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Output strict structured JSON:
 1. "audioType": "singing" | "speech" | "instrumental" | "combination".
 2. "language": primary BCP-47 code ("en","fr","zh-Hans","zh-Hant","es","de","ja","ko","it","pt","multi", or "instrumental"). Hint: ${lang || 'auto'}.
-3. "detectedLanguages": array of ALL distinct BCP-47 languages sung/spoken.
+3. "detectedLanguages": array of ALL distinct BCP-47 languages sung/spoken in order of prevalence (e.g. ["fr","en"] or ["zh-Hans","en"]).
 4. "detectedSpeakers": array of active performers (e.g. ["Lead"], ["Lead","Backing"]).
 5. "hasBackingVocals", "hasUnclearSections", "hasInstrumentalSections", "hasRepeatedChorus": booleans.
 6. "sections": ordered sections { "type", "label", "start", "end", "isRepeat" }.
 7. "missingVocalGaps": array of { "start", "end", "reason" } only when audible singing cannot be deciphered.
 8. "lines": chronological array covering EVERY sung line, speech phrase, or instrumental break:
-   - "text": Exact verbatim lyric in original script, "[INSTRUMENTAL]", or "[Unclear vocal]".
-   - "start" & "end": Exact vocal onset & release timestamps in seconds (3 decimals).
+   - "text": Exact verbatim lyric in original script (accurate French elisions/accents, crisp Hanzi without spaces, natural English contractions), "[INSTRUMENTAL]", or "[Unclear vocal]".
+   - "start" & "end": Exact vocal onset & release timestamps in seconds (3 decimals) aligned to real singing attacks (never evenly guessed).
    - "section", "vocalType", "language", "speaker", "recognitionConfidence" (0..1), "alignmentConfidence" (0..1), "flags", "validationNote", "isRepeatedChorus", "backingText", "unclear".
-   - "words": aligned tokens (for Chinese output EVERY individual character as a token; for Japanese/Korean syllable/mora clusters): { "text", "start", "end", "recognitionConfidence", "alignmentConfidence", "speaker", "flags" }.
+   - "words": aligned tokens (for Chinese output EVERY individual Hanzi character as a token; for Japanese/Korean syllable/mora clusters; for French/English preserve contractions like "j'ai" or "don't" cleanly): { "text", "start", "end", "recognitionConfidence", "alignmentConfidence", "speaker", "flags" }.
 9. "title" & "artist": only if clearly identified, else "".`;
 
   const alignContents: any[] = [
@@ -1276,98 +1322,100 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
   let parsed: any = null;
   let usedStageARecovery = false;
   try {
-    const response = await withApiTimeout(
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: alignContents,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              audioType: { type: Type.STRING },
-              language: { type: Type.STRING },
-              detectedLanguages: { type: Type.ARRAY, items: { type: Type.STRING } },
-              detectedSpeakers: { type: Type.ARRAY, items: { type: Type.STRING } },
-              hasBackingVocals: { type: Type.BOOLEAN },
-              hasUnclearSections: { type: Type.BOOLEAN },
-              hasInstrumentalSections: { type: Type.BOOLEAN },
-              hasRepeatedChorus: { type: Type.BOOLEAN },
-              title: { type: Type.STRING },
-              artist: { type: Type.STRING },
-              isInstrumental: { type: Type.BOOLEAN },
-              missingVocalGaps: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    start: { type: Type.NUMBER },
-                    end: { type: Type.NUMBER },
-                    reason: { type: Type.STRING },
+    const response = await withTransientRetry(() =>
+      withApiTimeout(
+        ai!.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: alignContents,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                audioType: { type: Type.STRING },
+                language: { type: Type.STRING },
+                detectedLanguages: { type: Type.ARRAY, items: { type: Type.STRING } },
+                detectedSpeakers: { type: Type.ARRAY, items: { type: Type.STRING } },
+                hasBackingVocals: { type: Type.BOOLEAN },
+                hasUnclearSections: { type: Type.BOOLEAN },
+                hasInstrumentalSections: { type: Type.BOOLEAN },
+                hasRepeatedChorus: { type: Type.BOOLEAN },
+                title: { type: Type.STRING },
+                artist: { type: Type.STRING },
+                isInstrumental: { type: Type.BOOLEAN },
+                missingVocalGaps: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      start: { type: Type.NUMBER },
+                      end: { type: Type.NUMBER },
+                      reason: { type: Type.STRING },
+                    },
+                    required: ['start', 'end'],
                   },
-                  required: ['start', 'end'],
                 },
-              },
-              sections: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    type: { type: Type.STRING },
-                    label: { type: Type.STRING },
-                    start: { type: Type.NUMBER },
-                    end: { type: Type.NUMBER },
-                    isRepeat: { type: Type.BOOLEAN },
+                sections: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      type: { type: Type.STRING },
+                      label: { type: Type.STRING },
+                      start: { type: Type.NUMBER },
+                      end: { type: Type.NUMBER },
+                      isRepeat: { type: Type.BOOLEAN },
+                    },
+                    required: ['type', 'start', 'end'],
                   },
-                  required: ['type', 'start', 'end'],
                 },
-              },
-              lines: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    text: { type: Type.STRING },
-                    start: { type: Type.NUMBER },
-                    end: { type: Type.NUMBER },
-                    section: { type: Type.STRING },
-                    vocalType: { type: Type.STRING },
-                    language: { type: Type.STRING },
-                    speaker: { type: Type.STRING },
-                    recognitionConfidence: { type: Type.NUMBER },
-                    alignmentConfidence: { type: Type.NUMBER },
-                    flags: { type: Type.ARRAY, items: { type: Type.STRING } },
-                    validationNote: { type: Type.STRING },
-                    isRepeatedChorus: { type: Type.BOOLEAN },
-                    backingText: { type: Type.STRING },
-                    unclear: { type: Type.BOOLEAN },
-                    words: {
-                      type: Type.ARRAY,
-                      items: {
-                        type: Type.OBJECT,
-                        properties: {
-                          text: { type: Type.STRING },
-                          start: { type: Type.NUMBER },
-                          end: { type: Type.NUMBER },
-                          recognitionConfidence: { type: Type.NUMBER },
-                          alignmentConfidence: { type: Type.NUMBER },
-                          speaker: { type: Type.STRING },
-                          flags: { type: Type.ARRAY, items: { type: Type.STRING } },
+                lines: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      text: { type: Type.STRING },
+                      start: { type: Type.NUMBER },
+                      end: { type: Type.NUMBER },
+                      section: { type: Type.STRING },
+                      vocalType: { type: Type.STRING },
+                      language: { type: Type.STRING },
+                      speaker: { type: Type.STRING },
+                      recognitionConfidence: { type: Type.NUMBER },
+                      alignmentConfidence: { type: Type.NUMBER },
+                      flags: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      validationNote: { type: Type.STRING },
+                      isRepeatedChorus: { type: Type.BOOLEAN },
+                      backingText: { type: Type.STRING },
+                      unclear: { type: Type.BOOLEAN },
+                      words: {
+                        type: Type.ARRAY,
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            text: { type: Type.STRING },
+                            start: { type: Type.NUMBER },
+                            end: { type: Type.NUMBER },
+                            recognitionConfidence: { type: Type.NUMBER },
+                            alignmentConfidence: { type: Type.NUMBER },
+                            speaker: { type: Type.STRING },
+                            flags: { type: Type.ARRAY, items: { type: Type.STRING } },
+                          },
+                          required: ['text', 'start', 'end'],
                         },
-                        required: ['text', 'start', 'end'],
                       },
                     },
+                    required: ['text', 'start', 'end', 'words'],
                   },
-                  required: ['text', 'start', 'end', 'words'],
                 },
               },
+              required: ['audioType', 'language', 'lines'],
             },
-            required: ['audioType', 'language', 'lines'],
           },
-        },
-      }),
-      55000,
-      'gemini_transcribe_align',
+        }),
+        55000,
+        'gemini_transcribe_align',
+      ),
     );
     parsed = JSON.parse(response.text || '{}');
   } catch (alignErr: any) {
@@ -1404,16 +1452,17 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
       return runWhisperFallbackPipeline(cleanBody, onProgress);
     }
   }
-  const lines = normalizeKaraokeLines(rawLines, offsetSec);
-  if (lines.length) {
-    const lineTextsOnly = lines.map((l: any) => (l.isInstrumentalSection ? '' : String(l.text || '')));
-    const orthoClean = analyzeAndFixOrthography(lineTextsOnly, String(parsed?.language || lang || 'auto'));
-    lines.forEach((ln: any, idx: number) => {
-      if (!ln.isInstrumentalSection && orthoClean.correctedLines[idx]) {
-        ln.text = orthoClean.correctedLines[idx];
-      }
-    });
-  }
+
+  const normalizedLines = normalizeKaraokeLines(rawLines, offsetSec);
+  const postRes = postProcessTranscribedLines({
+    lines: normalizedLines,
+    langHint: String(lang || 'auto'),
+    declaredLanguage: String(parsed?.language || 'auto'),
+    declaredLanguages: Array.isArray(parsed?.detectedLanguages) ? parsed.detectedLanguages : [],
+    qualityConditions: qCond,
+  });
+  const lines = postRes.lines;
+
   const missingVocalGaps = Array.isArray(parsed?.missingVocalGaps)
     ? parsed.missingVocalGaps.map((g: any) => ({
         start: +(Math.max(0, (Number(g?.start) || 0) + offsetSec)).toFixed(3),
@@ -1430,8 +1479,8 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
         isRepeat: Boolean(sec?.isRepeat),
       }))
     : [];
-  const detectedLanguages = Array.isArray(parsed?.detectedLanguages) && parsed.detectedLanguages.length
-    ? parsed.detectedLanguages.filter(Boolean)
+  const detectedLanguages = postRes.detectedLanguages.length
+    ? postRes.detectedLanguages
     : (parsed?.language && parsed.language !== 'auto' && parsed.language !== 'instrumental' ? [parsed.language] : []);
   const speakerSet = new Set<string>(Array.isArray(parsed?.detectedSpeakers) ? parsed.detectedSpeakers.filter(Boolean) : []);
   lines.forEach((ln: any) => {
@@ -1440,16 +1489,22 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
   });
 
   const validationSummary = summarizeValidation(lines, missingVocalGaps);
+  const effectivePrimaryLang =
+    parsed?.isInstrumental
+      ? 'instrumental'
+      : (postRes.primaryLanguage && postRes.primaryLanguage !== 'auto'
+          ? postRes.primaryLanguage
+          : (parsed?.language || 'auto'));
 
   return {
     success: true,
     needsClientAcousticAlign: usedStageARecovery,
     audioType: String(parsed?.audioType || (parsed?.isInstrumental ? 'instrumental' : 'singing')).toLowerCase(),
-    language: parsed?.language || 'auto',
+    language: effectivePrimaryLang,
     detectedLanguages,
     detectedSpeakers: Array.from(speakerSet),
     hasBackingVocals: Boolean(parsed?.hasBackingVocals || lines.some((l: any) => l.backingText || l.vocalType === 'backing' || l.vocalType === 'harmony' || l.vocalType === 'overlapping')),
-    hasUnclearSections: Boolean(parsed?.hasUnclearSections || validationSummary.uncertainWords > 0 || lines.some((l: any) => l.unclear)),
+    hasUnclearSections: Boolean(parsed?.hasUnclearSections || postRes.reviewRequiredCount > 0 || validationSummary.uncertainWords > 0 || lines.some((l: any) => l.unclear)),
     hasInstrumentalSections: Boolean(parsed?.hasInstrumentalSections || parsed?.isInstrumental || lines.some((l: any) => l.isInstrumentalSection)),
     hasRepeatedChorus: Boolean(parsed?.hasRepeatedChorus || lines.some((l: any) => l.isRepeatedChorus) || sections.some((s: any) => s.isRepeat)),
     title: parsed?.title || '',
@@ -1457,6 +1512,11 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
     isInstrumental: Boolean(parsed?.isInstrumental || parsed?.audioType === 'instrumental'),
     sections,
     validationSummary,
+    postProcessing: {
+      orthographyFixCount: postRes.orthographyFixCount,
+      filteredHallucinationCount: postRes.filteredHallucinationCount,
+      reviewRequiredCount: postRes.reviewRequiredCount,
+    },
     pipelineModels: {
       separation: separatedVocalBase64 ? 'client_mid_side_formant_stem' : 'single_channel_formant_filter',
       transcription: vocalTranscript ? 'gemini-3.5-transcribe' : 'gemini-4-hydrogen',
@@ -2238,17 +2298,24 @@ const GMP_SOLUTION_ID = 'gmp_mcp_codeassist_v1_aistudio';
 const weatherCache = new Map<string, { expiresAt: number; payload: any }>();
 const WEATHER_CACHE_TTL_MS = 5 * 60 * 1000;
 
+function normalizeMapsKeyCandidate(v: string | undefined): string {
+  const cleaned = String(v || '').replace(/^["']|["']$/g, '').trim();
+  if (!cleaned || cleaned.length < 20 || /^(MY_|YOUR_|PLACEHOLDER|REPLACE_ME|test|demo|0+$|8+$)/i.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
+}
+
 function getMapsApiKey(): string {
-  const raw = (
-    process.env.GOOGLE_MAPS_API_KEY ||
-    process.env.VITE_GOOGLE_MAPS_API_KEY ||
-    process.env.MAPS_API_KEY ||
-    ''
-  )
-    .replace(/^["']|["']$/g, '')
-    .trim();
-  if (!raw || /^(MY_|YOUR_|PLACEHOLDER|REPLACE_ME)/i.test(raw)) return '';
-  return raw;
+  const candidates = [
+    process.env.VITE_GOOGLE_MAPS_API_KEY,
+    process.env.GOOGLE_MAPS_API_KEY,
+    process.env.MAPS_API_KEY,
+  ]
+    .map(normalizeMapsKeyCandidate)
+    .filter(Boolean);
+  const validGoogleKey = candidates.find(k => /^AIza[0-9A-Za-z_-]{20,}$/.test(k));
+  return validGoogleKey || candidates[0] || '';
 }
 
 function isGmpQuotaError(status: number, body: any): boolean {
@@ -2318,6 +2385,9 @@ function extractLocationSummary(geoData: any, lat: number, lng: number) {
       neighborhood: '',
       region: '',
       country: '',
+      placeId: '',
+      plusCode: '',
+      viewport: null as any,
       formattedAddress: `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
     };
   }
@@ -2341,12 +2411,25 @@ function extractLocationSummary(geoData: any, lat: number, lng: number) {
   const shortParts = [neighborhood && neighborhood !== locality ? neighborhood : '', locality || region || country].filter(Boolean);
   const shortName = shortParts.length ? shortParts.join(' · ') : (results[0]?.formattedAddress || `${lat.toFixed(3)}, ${lng.toFixed(3)}`);
   const formattedAddress = String(results[0]?.formattedAddress || shortName);
+  const rawVp = results[0]?.viewport || null;
+  const viewport =
+    rawVp?.low && rawVp?.high
+      ? {
+          south: Number(rawVp.low.latitude),
+          west: Number(rawVp.low.longitude),
+          north: Number(rawVp.high.latitude),
+          east: Number(rawVp.high.longitude),
+        }
+      : null;
   return {
     shortName,
     locality: locality || region || '',
     neighborhood,
     region,
     country,
+    placeId: String(results[0]?.placeId || ''),
+    plusCode: String(geoData?.plusCode?.globalCode || results[0]?.plusCode?.globalCode || ''),
+    viewport,
     formattedAddress,
   };
 }
@@ -2448,9 +2531,12 @@ async function fetchOpenMeteoWeatherAndForecast(lat: number, lng: number, lang: 
     url.searchParams.set('longitude', String(lng));
     url.searchParams.set(
       'current',
-      'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,dew_point_2m,precipitation_probability',
+      'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,dew_point_2m,precipitation_probability,surface_pressure,visibility',
     );
-    url.searchParams.set('hourly', 'uv_index,precipitation_probability');
+    url.searchParams.set(
+      'hourly',
+      'temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,weather_code,wind_speed_10m,uv_index,is_day',
+    );
     url.searchParams.set(
       'daily',
       'weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,uv_index_max,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,relative_humidity_2m_mean',
@@ -2460,9 +2546,16 @@ async function fetchOpenMeteoWeatherAndForecast(lat: number, lng: number, lang: 
     url.searchParams.set('forecast_days', '7');
 
     const resp = await fetch(url.toString(), { signal: AbortSignal.timeout(7000) });
-    if (!resp.ok) return { current: null, forecastDays: [] };
+    if (!resp.ok) return { current: null, forecastDays: [], forecastHours: [], elevationM: null, timeZone: null };
     const om = await resp.json();
     const curRaw = om?.current || null;
+    const elevationM = Number.isFinite(Number(om?.elevation)) ? Math.round(Number(om.elevation)) : null;
+    const timeZone = om?.timezone
+      ? {
+          id: String(om.timezone),
+          utcOffsetSeconds: Number.isFinite(Number(om?.utc_offset_seconds)) ? Number(om.utc_offset_seconds) : 0,
+        }
+      : null;
 
     let current: any = null;
     if (curRaw && curRaw.temperature_2m != null) {
@@ -2484,6 +2577,8 @@ async function fetchOpenMeteoWeatherAndForecast(lat: number, lng: number, lang: 
       const humVal = Number(curRaw.relative_humidity_2m);
       const feelsVal = Number(curRaw.apparent_temperature);
       const cloudVal = Number(curRaw.cloud_cover);
+      const pressVal = Number(curRaw.surface_pressure);
+      const visM = Number(curRaw.visibility);
 
       current = {
         currentTime: curRaw.time || new Date().toISOString(),
@@ -2499,6 +2594,8 @@ async function fetchOpenMeteoWeatherAndForecast(lat: number, lng: number, lang: 
         dewPoint: Number.isFinite(dewVal) ? { degrees: dewVal, unit: 'CELSIUS' } : undefined,
         relativeHumidity: Number.isFinite(humVal) ? humVal : undefined,
         uvIndex: Number.isFinite(uvVal) ? uvVal : undefined,
+        airPressure: Number.isFinite(pressVal) ? { meanSeaLevelMillibars: +pressVal.toFixed(1) } : undefined,
+        visibility: Number.isFinite(visM) ? { distance: +(visM / 1000).toFixed(1), unit: 'KILOMETERS' } : undefined,
         precipitation: Number.isFinite(rainProb)
           ? { probability: { percent: rainProb, type: 'RAIN' } }
           : undefined,
@@ -2515,6 +2612,39 @@ async function fetchOpenMeteoWeatherAndForecast(lat: number, lng: number, lang: 
         cloudCover: Number.isFinite(cloudVal) ? cloudVal : undefined,
       };
     }
+
+    const hourly = om?.hourly || {};
+    const hTimes: string[] = Array.isArray(hourly.time) ? hourly.time : [];
+    const curHourPrefix = String(curRaw?.time || '').slice(0, 13);
+    let hStart = curHourPrefix ? hTimes.findIndex((t) => String(t).startsWith(curHourPrefix)) : 0;
+    if (hStart < 0) hStart = 0;
+    const forecastHours = hTimes.slice(hStart, hStart + 24).map((isoTime) => {
+      const i = hTimes.indexOf(isoTime);
+      const [datePart, timePart = '00:00'] = String(isoTime).split('T');
+      const [year, month, day] = datePart.split('-').map(Number);
+      const [hours] = timePart.split(':').map(Number);
+      const isDay = hourly.is_day?.[i] !== 0;
+      const hCond = wmoToConditionType(Number(hourly.weather_code?.[i] ?? 2), isDay);
+      return {
+        source: 'open-meteo',
+        displayDateTime: { year, month, day, hours },
+        isDaytime: isDay,
+        weatherCondition: {
+          type: hCond.type,
+          description: { text: isFr ? hCond.descFr : hCond.descEn, languageCode: lang },
+        },
+        temperature: hourly.temperature_2m?.[i] != null ? { degrees: Number(hourly.temperature_2m[i]), unit: 'CELSIUS' } : undefined,
+        feelsLikeTemperature: hourly.apparent_temperature?.[i] != null ? { degrees: Number(hourly.apparent_temperature[i]), unit: 'CELSIUS' } : undefined,
+        relativeHumidity: hourly.relative_humidity_2m?.[i] != null ? Math.round(Number(hourly.relative_humidity_2m[i])) : undefined,
+        uvIndex: hourly.uv_index?.[i] != null ? Math.round(Number(hourly.uv_index[i])) : undefined,
+        precipitation: {
+          probability: { percent: hourly.precipitation_probability?.[i] != null ? Math.round(Number(hourly.precipitation_probability[i])) : 0, type: 'RAIN' },
+        },
+        wind: {
+          speed: { value: hourly.wind_speed_10m?.[i] != null ? Number(hourly.wind_speed_10m[i]) : 0, unit: 'KILOMETERS_PER_HOUR' },
+        },
+      };
+    });
 
     const daily = om?.daily || {};
     const dDates: string[] = Array.isArray(daily.time) ? daily.time : [];
@@ -2560,9 +2690,9 @@ async function fetchOpenMeteoWeatherAndForecast(lat: number, lng: number, lang: 
       };
     });
 
-    return { current, forecastDays };
+    return { current, forecastDays, forecastHours, elevationM, timeZone };
   } catch {
-    return { current: null, forecastDays: [] };
+    return { current: null, forecastDays: [], forecastHours: [], elevationM: null, timeZone: null };
   }
 }
 
@@ -2733,6 +2863,16 @@ app.get('/api/weather/locate', async (req, res) => {
   });
 });
 
+app.get('/api/maps/config', (_req, res) => {
+  const apiKey = getMapsApiKey();
+  return res.json({
+    enabled: Boolean(apiKey),
+    apiKey,
+    attributionId: GMP_SOLUTION_ID,
+    mapId: 'DEMO_MAP_ID',
+  });
+});
+
 app.get('/api/weather', async (req, res) => {
   const lat = Number(req.query.lat);
   const lng = Number(req.query.lng);
@@ -2742,7 +2882,7 @@ app.get('/api/weather', async (req, res) => {
     return res.status(400).json({ success: false, reason: 'invalid_coordinates' });
   }
 
-  const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)},${lang}`;
+  const cacheKey = `${lat.toFixed(3)},${lng.toFixed(3)},${lang}`;
   const cached = weatherCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return res.json({ ...cached.payload, cached: true });
@@ -2751,14 +2891,21 @@ app.get('/api/weather', async (req, res) => {
   const mapsKey = getMapsApiKey();
   let cur: any = null;
   let forecastDays: any[] = [];
+  let forecastHours: any[] = [];
+  let alerts: any[] = [];
   let aqi: any = null;
   let pollen: any = null;
-  let location = {
+  let elevationM: number | null = null;
+  let timeZone: { id: string; name?: string; rawOffset?: number; dstOffset?: number; utcOffsetSeconds?: number } | null = null;
+  let location: any = {
     shortName: '',
     locality: '',
     neighborhood: '',
     region: '',
     country: '',
+    placeId: '',
+    plusCode: '',
+    viewport: null,
     formattedAddress: `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
   };
   let quotaExceeded = false;
@@ -2779,6 +2926,20 @@ app.get('/api/weather', async (req, res) => {
       daysUrl.searchParams.set('pageSize', '7');
       daysUrl.searchParams.set('unitsSystem', 'METRIC');
 
+      const hoursUrl = new URL('https://weather.googleapis.com/v1/forecast/hours:lookup');
+      hoursUrl.searchParams.set('key', mapsKey);
+      hoursUrl.searchParams.set('location.latitude', String(lat));
+      hoursUrl.searchParams.set('location.longitude', String(lng));
+      hoursUrl.searchParams.set('hours', '24');
+      hoursUrl.searchParams.set('pageSize', '24');
+      hoursUrl.searchParams.set('unitsSystem', 'METRIC');
+
+      const alertsUrl = new URL('https://weather.googleapis.com/v1/publicAlerts:lookup');
+      alertsUrl.searchParams.set('key', mapsKey);
+      alertsUrl.searchParams.set('location.latitude', String(lat));
+      alertsUrl.searchParams.set('location.longitude', String(lng));
+      alertsUrl.searchParams.set('languageCode', lang);
+
       const aqiUrl = `https://airquality.googleapis.com/v1/currentConditions:lookup?key=${encodeURIComponent(mapsKey)}`;
 
       const pollenUrl = new URL('https://pollen.googleapis.com/v1/forecast:lookup');
@@ -2794,9 +2955,21 @@ app.get('/api/weather', async (req, res) => {
       geoUrl.searchParams.set('location.longitude', String(lng));
       geoUrl.searchParams.set('languageCode', lang);
 
-      const [curRes, daysRes, aqiRes, pollenRes, geoRes] = await Promise.all([
+      const tzUrl = new URL('https://maps.googleapis.com/maps/api/timezone/json');
+      tzUrl.searchParams.set('location', `${lat},${lng}`);
+      tzUrl.searchParams.set('timestamp', String(Math.floor(Date.now() / 1000)));
+      tzUrl.searchParams.set('language', lang);
+      tzUrl.searchParams.set('key', mapsKey);
+
+      const elevUrl = new URL('https://maps.googleapis.com/maps/api/elevation/json');
+      elevUrl.searchParams.set('locations', `${lat},${lng}`);
+      elevUrl.searchParams.set('key', mapsKey);
+
+      const [curRes, daysRes, hoursRes, alertsRes, aqiRes, pollenRes, geoRes, tzRes, elevRes] = await Promise.all([
         fetchJsonWithGmp(curUrl.toString()),
         fetchJsonWithGmp(daysUrl.toString()),
+        fetchJsonWithGmp(hoursUrl.toString()),
+        fetchJsonWithGmp(alertsUrl.toString()),
         fetchJsonWithGmp(aqiUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2817,17 +2990,23 @@ app.get('/api/weather', async (req, res) => {
           headers: {
             'Content-Type': 'application/json',
             'X-Goog-Api-Key': mapsKey,
-            'X-Goog-FieldMask': 'results.placeId,results.formattedAddress,results.addressComponents,results.types,plusCode',
+            'X-Goog-FieldMask': 'results.placeId,results.formattedAddress,results.addressComponents,results.types,results.viewport,plusCode',
           },
         }),
+        fetchJsonWithGmp(tzUrl.toString()),
+        fetchJsonWithGmp(elevUrl.toString()),
       ]);
 
       quotaExceeded = Boolean(
         curRes.quotaExceeded ||
         daysRes.quotaExceeded ||
+        hoursRes.quotaExceeded ||
+        alertsRes.quotaExceeded ||
         aqiRes.quotaExceeded ||
         pollenRes.quotaExceeded ||
-        geoRes.quotaExceeded,
+        geoRes.quotaExceeded ||
+        tzRes.quotaExceeded ||
+        elevRes.quotaExceeded,
       );
 
       if (curRes.ok && curRes.data) cur = curRes.data;
@@ -2842,6 +3021,49 @@ app.get('/api/weather', async (req, res) => {
             forecastDays = forecastDays.concat(p2Res.data.forecastDays).slice(0, 7);
           }
         }
+      }
+
+      if (hoursRes.ok && Array.isArray(hoursRes.data?.forecastHours)) {
+        forecastHours = hoursRes.data.forecastHours.slice(0, 24);
+      }
+
+      if (alertsRes.ok && Array.isArray(alertsRes.data?.weatherAlerts)) {
+        alerts = alertsRes.data.weatherAlerts.map((al: any) => ({
+          alertId: String(al.alertId || ''),
+          title: String(al.alertTitle?.text || al.eventType || ''),
+          eventType: String(al.eventType || ''),
+          areaName: String(al.areaName || ''),
+          severity: String(al.severity || 'UNKNOWN'),
+          certainty: String(al.certainty || ''),
+          urgency: String(al.urgency || ''),
+          description: String(al.description || ''),
+          instruction: Array.isArray(al.instruction) ? al.instruction : [],
+          startTime: al.startTime || null,
+          expirationTime: al.expirationTime || null,
+          dataSource: al.dataSource
+            ? {
+                publisher: String(al.dataSource.publisher || ''),
+                name: String(al.dataSource.name || al.dataSource.publisher || 'Official Weather Authority'),
+                authorityUri: String(al.dataSource.authorityUri || ''),
+              }
+            : null,
+        }));
+      }
+
+      if (tzRes.ok && tzRes.data?.status === 'OK' && tzRes.data?.timeZoneId) {
+        const rawOff = Number(tzRes.data.rawOffset || 0);
+        const dstOff = Number(tzRes.data.dstOffset || 0);
+        timeZone = {
+          id: String(tzRes.data.timeZoneId),
+          name: String(tzRes.data.timeZoneName || ''),
+          rawOffset: rawOff,
+          dstOffset: dstOff,
+          utcOffsetSeconds: rawOff + dstOff,
+        };
+      }
+
+      if (elevRes.ok && elevRes.data?.status === 'OK' && Array.isArray(elevRes.data?.results) && elevRes.data.results[0]?.elevation != null) {
+        elevationM = Math.round(Number(elevRes.data.results[0].elevation));
       }
 
       let finalAqiRes = aqiRes;
@@ -2862,22 +3084,28 @@ app.get('/api/weather', async (req, res) => {
       }
     }
 
-    // Complete live fallback whenever any atmospheric or geocoding service is unavailable
-    const needsWx = !cur || !forecastDays.length;
+    // Complete live fallback whenever any atmospheric, elevation, or geocoding service is unavailable
+    const needsWx = !cur || !forecastDays.length || !forecastHours.length || elevationM == null || !timeZone;
     const needsAtmo = !aqi || !pollen;
     const needsGeo = !location.shortName;
 
     const [omWx, omAtmo, fbGeo] = await Promise.all([
-      needsWx ? fetchOpenMeteoWeatherAndForecast(lat, lng, lang) : Promise.resolve({ current: null, forecastDays: [] }),
+      needsWx ? fetchOpenMeteoWeatherAndForecast(lat, lng, lang) : Promise.resolve({ current: null, forecastDays: [], forecastHours: [], elevationM: null, timeZone: null }),
       needsAtmo ? fetchOpenMeteoAtmosphericFallback(lat, lng, lang) : Promise.resolve({ aqi: null, pollen: null }),
       needsGeo ? reverseGeocodeFallback(lat, lng, lang) : Promise.resolve(null),
     ]);
 
     if (!cur && omWx.current) cur = omWx.current;
     if (!forecastDays.length && omWx.forecastDays.length) forecastDays = omWx.forecastDays;
+    if (!forecastHours.length && omWx.forecastHours.length) forecastHours = omWx.forecastHours;
+    if (elevationM == null && omWx.elevationM != null) elevationM = omWx.elevationM;
+    if (!timeZone && omWx.timeZone) timeZone = omWx.timeZone;
+    if (!timeZone && cur?.timeZone?.id) {
+      timeZone = { id: String(cur.timeZone.id) };
+    }
     if (!aqi && omAtmo.aqi) aqi = omAtmo.aqi;
     if (!pollen && omAtmo.pollen) pollen = omAtmo.pollen;
-    if (!location.shortName && fbGeo) location = fbGeo;
+    if (!location.shortName && fbGeo) location = { ...location, ...fbGeo };
 
     if (!cur && !forecastDays.length && !aqi) {
       return res.status(quotaExceeded ? 429 : 200).json({
@@ -2887,14 +3115,40 @@ app.get('/api/weather', async (req, res) => {
       });
     }
 
+    const absLat = Math.abs(lat);
+    const isFr = !String(lang).toLowerCase().startsWith('en');
+    let climateZone = isFr ? 'Climat tempéré' : 'Temperate climate';
+    if (absLat < 23.5) climateZone = isFr ? 'Zone tropicale' : 'Tropical climate';
+    else if (absLat < 35) climateZone = isFr ? 'Zone subtropicale' : 'Subtropical climate';
+    else if (absLat >= 60) climateZone = isFr ? 'Zone subarctique / polaire' : 'Subarctic climate';
+    if (elevationM != null && elevationM >= 1500) {
+      climateZone = isFr ? `Climat de montagne (${elevationM} m)` : `Alpine / Mountain (${elevationM} m)`;
+    } else if (elevationM != null && elevationM >= 600) {
+      climateZone = `${climateZone} · ${elevationM} m`;
+    }
+
+    const pressureMb = cur?.airPressure?.meanSeaLevelMillibars != null ? Number(cur.airPressure.meanSeaLevelMillibars) : null;
+    const visibilityKm = cur?.visibility?.distance != null ? Number(cur.visibility.distance) : null;
+    const dewPointC = cur?.dewPoint?.degrees != null ? Number(cur.dewPoint.degrees) : null;
+
     const payload = {
       success: true,
       quotaExceeded,
       fetchedAt: new Date().toISOString(),
       coordinates: { lat: +lat.toFixed(5), lng: +lng.toFixed(5) },
+      elevationM,
+      timeZone,
+      climateInsights: {
+        climateZone,
+        pressureMb,
+        visibilityKm,
+        dewPointC,
+      },
       location,
       current: cur,
+      forecastHours,
       forecastDays,
+      alerts,
       airQuality: aqi,
       pollen,
     };
@@ -2935,7 +3189,7 @@ app.get('/api/weather/search', async (req, res) => {
         headers: {
           'Content-Type': 'application/json',
           'X-Goog-Api-Key': mapsKey,
-          'X-Goog-FieldMask': 'results.placeId,results.location,results.formattedAddress,results.addressComponents',
+          'X-Goog-FieldMask': 'results.placeId,results.location,results.formattedAddress,results.addressComponents,results.viewport',
         },
       });
       if (geoRes.quotaExceeded) quotaExceeded = true;
@@ -2947,6 +3201,7 @@ app.get('/api/weather/search', async (req, res) => {
           quotaExceeded,
           lat: first.location.latitude,
           lng: first.location.longitude,
+          viewport: summary.viewport,
           location: summary,
         });
       }
