@@ -56,7 +56,7 @@ BODY = {
     '<strong>ここにドロップして読み込み</strong><span>曲（mp3 / wav など）・歌詞（LRC / SRT / テキスト）・プロジェクト（.json）</span>': '<strong>拖放到这里读取</strong><span>歌曲（mp3 / wav 等）、歌词（LRC / SRT / 文本）、项目（.json）</span>',
     '1行に複数のカットがあるときは、カットが切り替わる瞬間に <span class="kbd">Tab</span> を押すと、その行のカットの開始時刻も合わせられます。': '一行有多个镜头时，在镜头切换的瞬间按 <span class="kbd">Tab</span>，也能对齐该行各镜头的开始时间。',
     '<label>速さ <select id="tapRate" aria-label="タップ中の再生速度">': '<label>速度 <select id="tapRate" aria-label="点按时的播放速度">',
-    'FR · 中文 (简/繁) · EN · Mix · Isolation vocale &amp; alignement 10 ms': 'FR · 简/繁中文 · EN · 双语混唱 · 人声分离与 10 ms 精准对齐',
+    'FR · 中文 (简/繁) · EN · Mix · Calage voix/bouche 10 ms': 'FR · 简/繁中文 · EN · 双语混唱 · 10 ms 唇音精准对齐',
     'aria-label="Annuler l\'analyse IA"': 'aria-label="取消 AI 识词"',
     '<input type="checkbox" id="tapCount"> カウントダウン</label>': '<input type="checkbox" id="tapCount"> 倒数</label>',
     'title="LRC ファイル（タイムスタンプ付きの歌詞）を読み込み、今の歌詞と置き換えます（「元に戻す」で戻せます）">LRC を読み込む': 'title="读取 LRC 文件（带时间标记的歌词），替换当前歌词（可用“撤销”恢复）">读取 LRC',

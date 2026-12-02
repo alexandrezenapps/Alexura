@@ -260,21 +260,144 @@
   <main class="work">
     <!-- ================= left: lyrics & timing ================= -->
     <section class="col col-left" aria-label="歌詞とタイミング">
-      <div id="tapPanel" class="tapbox" hidden>
+      <div id="tapPanel" class="tapbox" hidden data-tap-step="4">
           <div class="tap-head">
             <span id="tapTitle" class="tap-title">⏱ Synchro au Tap Studio</span>
             <span id="tapBeatDot" class="tap-beat-dot" aria-hidden="true"></span>
-            <span id="tapTimeNow" class="tap-tc mono">00:00.00</span>
+            <span id="tapLiveWindowCue" class="tap-live-cue mono muted" hidden>—</span>
+            <span class="tap-tc-wrap mono">
+              <span id="tapTimeNow" class="tap-tc">00:00.000</span>
+              <span id="tapDurationTotal" class="tap-tc-dur muted">/ 00:00.000</span>
+            </span>
             <span id="tapProg" class="tap-prog mono muted">0 / 0</span>
           </div>
-          <div id="tapGuideText" class="hint tap-guide">Appuyez sur <span class="kbd">Espace</span> ou <b>TAP</b> dès que le chanteur démarre la phrase ou le mot ciblé.</div>
+          <nav id="tapWorkflowStepper" class="tap-stepper" aria-label="Parcours guidé en 6 étapes">
+            <button type="button" class="tap-step-btn" data-tap-step="1" aria-current="false"><span class="tap-step-num">1</span><span class="tap-step-name">Préparer</span><span class="tap-step-chrono mono" data-step-chrono="1">00:00</span></button>
+            <button type="button" class="tap-step-btn" data-tap-step="2" aria-current="false"><span class="tap-step-num">2</span><span class="tap-step-name">Moment clé</span><span class="tap-step-chrono mono" data-step-chrono="2">00:00</span></button>
+            <button type="button" class="tap-step-btn" data-tap-step="3" aria-current="false"><span class="tap-step-num">3</span><span class="tap-step-name">Calibrer</span><span class="tap-step-chrono mono" data-step-chrono="3">00:00</span></button>
+            <button type="button" class="tap-step-btn is-active" data-tap-step="4" aria-current="step"><span class="tap-step-num">4</span><span class="tap-step-name">Capturer</span><span class="tap-step-chrono mono" data-step-chrono="4">00:00</span></button>
+            <button type="button" class="tap-step-btn" data-tap-step="5" aria-current="false"><span class="tap-step-num">5</span><span class="tap-step-name">Affiner</span><span class="tap-step-chrono mono" data-step-chrono="5">00:00</span></button>
+            <button type="button" class="tap-step-btn" data-tap-step="6" aria-current="false"><span class="tap-step-num">6</span><span class="tap-step-name">Valider</span><span class="tap-step-chrono mono" data-step-chrono="6">00:00</span></button>
+          </nav>
+          <div class="tap-step-track" aria-hidden="true"><i id="tapStepProgressFill"></i></div>
+          <div id="tapChronoBar" class="tap-chrono-bar mono">
+            <span id="tapStepChrono" class="tap-chrono-chip is-live">⏱ Étape : 00:00.0</span>
+            <span id="tapSessionChrono" class="tap-chrono-chip">Session : 00:00</span>
+            <span id="tapPhraseChrono" class="tap-chrono-chip muted">Phrase : —</span>
+            <span id="tapPaceChrono" class="tap-chrono-chip muted">Cadence : —</span>
+          </div>
+          <div id="tapStepCoach" class="tap-coach-card" aria-live="polite">
+            <div id="tapPanePrep" class="tap-pane" data-tap-pane="1" hidden>
+              <div class="tap-pane-head">
+                <strong id="tapPrepTitle">Étape 1 · Vérification Audio, Voix &amp; Paroles</strong>
+                <button type="button" id="tapGoStep2" class="primary small">Étape 2 : Moment clé →</button>
+              </div>
+              <div id="tapPrepChecks" class="tap-prep-grid tap-prep-4">
+                <span id="tapChkAudio" class="tap-chk-pill">Audio : —</span>
+                <span id="tapChkVoice" class="tap-chk-pill">Voix / BPM : —</span>
+                <span id="tapChkLyrics" class="tap-chk-pill">Paroles : —</span>
+                <label class="tap-chk-pill tap-bpm-inline"><span id="lblTapStep1Bpm">BPM</span> <input type="number" id="tapStep1Bpm" min="30" max="260" step="1" placeholder="Auto"></label>
+              </div>
+              <div id="tapPrepActions" class="tap-pane-actions">
+                <button type="button" id="tapQuickLoadAudio" class="ghost small" hidden>Importer audio</button>
+                <button type="button" id="tapQuickAnalyzeVoice" class="ghost small">⚡ Recaler BPM &amp; Voix</button>
+                <button type="button" id="tapQuickAiLyrics" class="ghost small">🎙️ Détecter paroles IA</button>
+              </div>
+            </div>
+            <div id="tapPaneMoment" class="tap-pane" data-tap-pane="2" hidden>
+              <div class="tap-pane-head">
+                <strong id="tapMomentTitle">Étape 2 · Meilleur moment (Musique + Paroles)</strong>
+                <div class="tap-inline-nav">
+                  <button type="button" id="tapMomentPrevLine" class="ghost small" title="Phrase précédente">◀</button>
+                  <span id="tapMomentLineTag" class="mono tap-mini-tag">L1</span>
+                  <button type="button" id="tapMomentNextLine" class="ghost small" title="Phrase suivante">▶</button>
+                  <button type="button" id="tapGoStep3" class="ghost small">Étape 3 : Calibrer →</button>
+                </div>
+              </div>
+              <div id="tapMomentSummary" class="tap-moment-summary muted">Analyse des attaques vocales et des temps forts…</div>
+              <div id="tapMomentBreakdown" class="tap-breakdown-row mono" hidden>
+                <span id="tapBdAttack" class="tap-bd-pill">Attaque : —</span>
+                <span id="tapBdBeat" class="tap-bd-pill">Beat : —</span>
+                <span id="tapBdEnergy" class="tap-bd-pill">Chant : —</span>
+              </div>
+              <div id="tapMomentCandidates" class="tap-moment-pills"></div>
+              <div class="tap-pane-actions">
+                <button type="button" id="tapPreviewMoment" class="ghost small" title="Écouter 1,5 s avant le meilleur moment détecté">▶ Pré-écouter (-1.5s)</button>
+                <button type="button" id="tapApplyBestMoment" class="primary small" title="Caler le début de la phrase active sur le meilleur point de convergence musique + voix">🎯 Caler cette phrase</button>
+                <button type="button" id="tapAutoAnchorAll" class="ghost small" title="Placer automatiquement toutes les entrées non verrouillées sur leurs meilleurs points Voix + Beat">⚡ Auto-caler toutes les entrées</button>
+              </div>
+            </div>
+            <div id="tapPaneCalibrate" class="tap-pane" data-tap-pane="3" hidden>
+              <div class="tap-pane-head">
+                <strong id="tapCalibTitle">Étape 3 · Choisir le calage &amp; la cadence</strong>
+                <button type="button" id="tapGoStep4" class="primary small">Étape 4 : Capturer →</button>
+              </div>
+              <div id="tapCalibPresets" class="tap-pane-actions">
+                <button type="button" id="tapPresetMusic" class="ghost small">🎵 Standard Musical</button>
+                <button type="button" id="tapPresetFastVocal" class="ghost small">🎤 Rap / Débit rapide</button>
+                <button type="button" id="tapPresetClips" class="ghost small">🎬 Clip / Coupes</button>
+                <button type="button" id="tapCalibLatencyBtn" class="ghost small">⏱ Tester ma latence</button>
+              </div>
+              <div id="tapCalibHint" class="tap-moment-summary muted">Recommandé : « Fusion Voix + Beat » unit l’attaque du chant et la grille rythmique.</div>
+            </div>
+            <div id="tapPaneCapture" class="tap-pane" data-tap-pane="4">
+              <div class="tap-pane-head">
+                <div id="tapGuideText" class="hint tap-guide">Appuyez sur <span class="kbd">Espace</span> ou <b>TAP</b> dès que le chanteur démarre la phrase ou le mot ciblé.</div>
+                <div class="tap-inline-nav">
+                  <span id="tapCapHitStat" class="tap-mini-tag mono muted">Précis : 0/0</span>
+                  <button type="button" id="tapCapPrevLine" class="ghost small" title="Revenir à la phrase précédente">◀</button>
+                  <button type="button" id="tapCapNextLine" class="ghost small" title="Aller à la phrase suivante">▶</button>
+                  <button type="button" id="tapGoStep5" class="ghost small">Étape 5 : Affiner →</button>
+                </div>
+              </div>
+            </div>
+            <div id="tapPaneRefine" class="tap-pane" data-tap-pane="5" hidden>
+              <div class="tap-pane-head">
+                <strong id="tapRefineTitle">Étape 5 · Micro-calage &amp; boucle de précision</strong>
+                <div class="tap-inline-nav">
+                  <button type="button" id="tapRefinePrev" class="ghost small" title="Phrase précédente">◀</button>
+                  <button type="button" id="tapRefineNext" class="ghost small" title="Phrase suivante">▶</button>
+                  <button type="button" id="tapGoStep6" class="primary small">Étape 6 : Valider →</button>
+                </div>
+              </div>
+              <div class="tap-refine-bar">
+                <span id="tapRefineBounds" class="mono tap-mini-tag muted">00:00.000 → 00:00.000</span>
+                <div class="tap-nudge-group">
+                  <button type="button" id="tapShiftEarly50" class="ghost small" title="Avancer de 50 ms">-50ms</button>
+                  <button type="button" id="tapShiftEarly10" class="ghost small" title="Avancer de 10 ms">-10ms</button>
+                  <button type="button" id="tapShiftLate10" class="ghost small" title="Retarder de 10 ms">+10ms</button>
+                  <button type="button" id="tapShiftLate50" class="ghost small" title="Retarder de 50 ms">+50ms</button>
+                  <button type="button" id="tapSnapTailBtn" class="ghost small" title="Aligner automatiquement la fin de phrase sur la chute vocale">⏹ Fin voix</button>
+                </div>
+              </div>
+              <div id="tapRefineHint" class="tap-moment-summary muted">Ajustez au dixième de centième (±10/25/50 ms), bouclez la phrase ou alignez début et fin sur la voix.</div>
+            </div>
+            <div id="tapPaneValidate" class="tap-pane" data-tap-pane="6" hidden>
+              <div class="tap-pane-head">
+                <strong id="tapValidTitle">Étape 6 · Bilan final de coordination</strong>
+                <button type="button" id="tapFinishAuditBtn" class="primary small">✓ Terminer &amp; Appliquer</button>
+              </div>
+              <div id="tapAuditMetrics" class="tap-audit-grid tap-audit-4">
+                <div class="tap-audit-stat"><span id="lblTapAuditScore">Coordination</span><b id="tapAuditScoreVal" class="mono">—</b></div>
+                <div class="tap-audit-stat"><span id="lblTapAuditLines">Phrases calées</span><b id="tapAuditLinesVal" class="mono">—</b></div>
+                <div class="tap-audit-stat"><span id="lblTapAuditDrift">Dérive moy.</span><b id="tapAuditDriftVal" class="mono">—</b></div>
+                <div class="tap-audit-stat"><span id="lblTapAuditChrono">Chrono Session</span><b id="tapAuditChronoVal" class="mono">—</b></div>
+              </div>
+              <div id="tapAuditChronoSteps" class="tap-moment-summary mono muted"></div>
+              <div class="tap-pane-actions">
+                <button type="button" id="tapOptimizeAllBtn" class="ghost small">⚡ Optimiser toute la chanson (Voix + Beat)</button>
+                <button type="button" id="tapJumpWeakestBtn" class="ghost small">↗ Revoir la phrase à améliorer</button>
+                <button type="button" id="tapResetSessionBtn" class="ghost small">↺ Réinitialiser taps</button>
+              </div>
+            </div>
+          </div>
           <div class="tap-meter-row">
             <span id="lblTapVocal" class="tap-meter-lbl">Voix</span>
             <div class="tap-meter"><i id="tapVocalFill"></i></div>
             <span id="tapSnapNote" class="tap-snap-note mono muted">—</span>
             <span id="tapCoordBadge" class="tap-coord-badge mono muted">Précision : —</span>
           </div>
-          <canvas id="tapRadarCanvas" class="tap-radar" width="520" height="68" aria-label="Radar de coordination vocale temps réel"></canvas>
+          <canvas id="tapRadarCanvas" class="tap-radar" width="520" height="82" aria-label="Radar de coordination vocale temps réel"></canvas>
           <div class="tap-stage">
             <div id="tapPrevLine" class="tap-prev muted"></div>
             <div class="next tap-cur-row"><b id="tapLine">—</b><b id="tapCountNum" class="tap-count" hidden></b></div>
@@ -282,6 +405,7 @@
             <div class="tap-coord-strip">
               <span id="tapLineCoherence" class="tap-coh-pill mono muted">Coordination : —</span>
               <div class="tap-coh-tools">
+                <button type="button" id="tapPhraseBestMoment" class="ghost small" title="Placer cette phrase sur le meilleur point de fusion voix + temps musical">🎯 Meilleur moment</button>
                 <button type="button" id="tapShiftEarly" class="ghost small" title="Avancer les mots non verrouillés de cette phrase (-25 ms)">-25ms</button>
                 <button type="button" id="tapShiftLate" class="ghost small" title="Retarder les mots non verrouillés de cette phrase (+25 ms)">+25ms</button>
                 <button type="button" id="tapLoopLine" class="ghost small" aria-pressed="false" title="Boucler cette phrase pour perfectionner chaque mot">🔁 Boucler</button>
@@ -290,10 +414,10 @@
             </div>
             <div id="tapNextLine" class="tap-next muted"></div>
           </div>
-          <div class="tap-opts">
+          <div id="tapOptsBox" class="tap-opts">
             <label><span id="lblTapMode">Mode</span> <select id="tapMode" aria-label="Mode de synchro au tap"><option value="line">Phrase / Ligne</option><option value="word">Mot par mot (Précis)</option><option value="cut">Phrases + Coupes [Tab]</option></select></label>
             <label><span id="lblTapRate">Vitesse</span> <select id="tapRate" aria-label="Vitesse de lecture"><option value="1">1×</option><option value="0.85">0.85×</option><option value="0.75">0.75×</option><option value="0.5">0.5×</option></select></label>
-            <label><span id="lblTapSnap">Calage</span> <select id="tapSnapMode" aria-label="Accroche de précision"><option value="vocal">Attaque vocale (±90ms)</option><option value="beat">Grille rythmique (BPM)</option><option value="free">Libre (ms exact)</option></select></label>
+            <label><span id="lblTapSnap">Calage</span> <select id="tapSnapMode" aria-label="Accroche de précision"><option value="mix">Fusion Voix + Beat (Optimal)</option><option value="vocal">Attaque vocale (±90ms)</option><option value="beat">Grille rythmique (BPM)</option><option value="free">Libre (ms exact)</option></select></label>
             <label><span id="lblTapLatency">Latence</span> <select id="tapLatency" aria-label="Compensation de latence humaine"><option value="auto">Auto-calibré (Voix)</option><option value="0">0 ms</option><option value="45">-45 ms</option><option value="75">-75 ms</option><option value="110">-110 ms</option><option value="-30">+30 ms (anticipation)</option></select></label>
             <label class="tap-chk"><input type="checkbox" id="tapAutoMicro" checked> <span id="lblTapAutoMicro">Micro-calage mots (Voix)</span></label>
             <label class="tap-chk"><input type="checkbox" id="tapHoldEnd"> <span id="lblTapHoldEnd">Maintenir = Fin [E]</span></label>
@@ -346,16 +470,17 @@
             </svg>
             <span id="btnVocalSyncLbl" class="ai-btn-lbl">人声同步</span>
           </button>
-          <button id="btnTap" type="button" aria-pressed="false" title="曲を再生しながら各行の頭でタップ">
+          <button id="btnTap" type="button" aria-pressed="false" title="Studio guidé en 6 étapes pour trouver le meilleur moment musique + paroles">
             <svg class="ai-btn-ico" width="15" height="15" viewBox="0 0 18 18" fill="none" aria-hidden="true">
               <circle cx="9" cy="9.5" r="6.25" stroke="currentColor" stroke-width="1.5"/>
               <path d="M9 6.2v3.5l2.3 1.4M7 1.75h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <span id="btnTapLbl" class="ai-btn-lbl">タップで同期</span>
+            <span id="btnTapStepTag" class="tap-btn-step mono" aria-hidden="true">6 ÉTAPES</span>
           </button>
           <button id="btnVoiceDictate" type="button" class="ghost" aria-pressed="false" title="リアルタイム音声認識：マイクで歌や音声を認識して即座に歌詞化・同期します">🎙️ ライブ音声認識</button>
         </div>
-        <div id="aiDetectCapabilities" class="ai-cap-strip muted">FR · 中文 (简/繁) · EN · Mix · Isolation vocale &amp; alignement 10 ms</div>
+        <div id="aiDetectCapabilities" class="ai-cap-strip muted">FR · 中文 (简/繁) · EN · Mix · Calage voix/bouche 10 ms</div>
         <div id="aiProgressBox" class="ai-prog-box" hidden aria-live="polite">
           <div class="ai-prog-head">
             <span id="aiProgressStage" class="ai-prog-stage">1/7 Analyse…</span>

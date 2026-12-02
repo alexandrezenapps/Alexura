@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createPipelineRouter } from './server/routes/pipelineRoutes.ts';
 import { createSyncEngineV1Router } from './server/routes/syncEngineRoutes.ts';
 import { createSkillsRouter } from './server/routes/skillsRoutes.ts';
@@ -13,7 +13,7 @@ import {
 } from './server/services/whisperEngine.ts';
 import { analyzeAndFixOrthography } from './server/services/lyricSpellReconciler.ts';
 import { reconcileAndReformulateLyrics } from './server/services/aiLyricReformulator.ts';
-import { postProcessTranscribedLines } from './server/services/aiTranscriptionPostProcessor.ts';
+import { postProcessTranscribedLines, type LearnedGlossaryHint } from './server/services/aiTranscriptionPostProcessor.ts';
 import {
   remapAnalysisTimestampToOriginal,
   validateAnalysisSegmentMapping,
@@ -1072,7 +1072,12 @@ function parseTranscriptLinesForRecovery(
     ? vocalSegments.filter(s => Number.isFinite(Number(s?.start)) && Number.isFinite(Number(s?.end)) && Number(s.end) > Number(s.start))
     : [];
   const totalSpan = Math.max(2, Number(chunkDurationSec) || 30);
+  const segSpanStart = segs.length ? Math.max(0, Number(segs[0].start) - offsetSec) : 0;
+  const segSpanEnd = segs.length ? Math.max(segSpanStart + 1.5, Number(segs[segs.length - 1].end) - offsetSec) : totalSpan;
+  const effectiveSpan = Math.max(2, segSpanEnd - segSpanStart);
   const out: any[] = [];
+  let prevEnd = 0;
+
   rawLines.forEach((lineText, i) => {
     let speaker = 'Lead';
     let cleanText = lineText;
@@ -1081,13 +1086,19 @@ function parseTranscriptLinesForRecovery(
       speaker = spMatch[1].trim();
       cleanText = spMatch[2].trim();
     }
-    const seg = segs[i];
-    const startRel = seg
-      ? Math.max(0, Number(seg.start) - offsetSec)
-      : (i / rawLines.length) * totalSpan;
-    const endRel = seg
-      ? Math.max(startRel + 0.35, Number(seg.end) - offsetSec)
-      : Math.max(startRel + 0.5, ((i + 1) / rawLines.length) * totalSpan);
+    const useDirectSeg = segs.length > 0 && rawLines.length <= segs.length;
+    const seg = useDirectSeg ? segs[i] : null;
+    const propStart = segSpanStart + (i / rawLines.length) * effectiveSpan;
+    const propEnd = segSpanStart + ((i + 1) / rawLines.length) * effectiveSpan;
+    const startRel = Math.max(
+      prevEnd,
+      seg ? Math.max(0, Number(seg.start) - offsetSec) : propStart,
+    );
+    const endRel = Math.max(
+      startRel + 0.35,
+      seg ? Math.max(startRel + 0.35, Number(seg.end) - offsetSec) : propEnd,
+    );
+    prevEnd = endRel;
     out.push({
       text: cleanText,
       start: +startRel.toFixed(3),
@@ -1105,6 +1116,45 @@ function parseTranscriptLinesForRecovery(
   return out;
 }
 
+function sanitizeLearnedGlossary(raw: unknown): LearnedGlossaryHint | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const cleanBucket = (arr: unknown): string[] => {
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of arr) {
+      const s = String(item || '')
+        .replace(/[\r\n\t<>]+/g, ' ')
+        .trim()
+        .slice(0, 48);
+      if (s.length >= 2 && !seen.has(s)) {
+        seen.add(s);
+        out.push(s);
+        if (out.length >= 28) break;
+      }
+    }
+    return out;
+  };
+  const fr = cleanBucket(r.fr);
+  const zh = cleanBucket(r.zh);
+  const en = cleanBucket(r.en);
+  const custom = cleanBucket(r.custom);
+  if (!fr.length && !zh.length && !en.length && !custom.length) return undefined;
+  return { fr, zh, en, custom };
+}
+
+function formatLearnedGlossaryPrompt(glossary?: LearnedGlossaryHint): string {
+  if (!glossary) return '';
+  const parts: string[] = [];
+  if (glossary.fr?.length) parts.push(`French (${glossary.fr.join(', ')})`);
+  if (glossary.zh?.length) parts.push(`Chinese (${glossary.zh.join(', ')})`);
+  if (glossary.en?.length) parts.push(`English (${glossary.en.join(', ')})`);
+  if (glossary.custom?.length) parts.push(`Custom (${glossary.custom.join(', ')})`);
+  if (!parts.length) return '';
+  return `\nUSER-LEARNED TRILINGUAL LEXICON (prefer these exact spellings/characters when acoustically matching): ${parts.join(' | ')}.`;
+}
+
 async function runWhisperFallbackPipeline(
   body: any,
   onProgress?: (evt: { stage: number; event: string; payload?: any }) => void,
@@ -1117,10 +1167,12 @@ async function runWhisperFallbackPipeline(
     chunkDurationSec,
     duration,
     qualityConditions,
+    learnedGlossary: rawGlossary,
   } = body || {};
 
   const offsetSec = Math.max(0, Number(chunkStartSec) || 0);
   const winDur = Math.max(1, Number(chunkDurationSec) || Number(duration) || 30);
+  const learnedGlossary = sanitizeLearnedGlossary(rawGlossary);
 
   const wRes = await transcribeWithWhisper({
     audioBase64,
@@ -1129,6 +1181,7 @@ async function runWhisperFallbackPipeline(
     chunkStartSec: offsetSec,
     chunkDurationSec: winDur,
     qualityConditions: qualityConditions || {},
+    learnedGlossary,
     onProgress,
   });
 
@@ -1180,6 +1233,8 @@ async function runSingingTranscriptionPipeline(
     preprocessingSummary,
     qualityConditions,
     vocalSegments,
+    learnedGlossary: rawGlossary,
+    previousLinesTail,
   } = body || {};
 
   const audioBase64 = normalizeBase64Audio(rawAudio);
@@ -1192,7 +1247,8 @@ async function runSingingTranscriptionPipeline(
   const sepNorm = normalizeBase64Audio(rawSep);
   const separatedVocalBase64 = sepNorm === '__TOO_LARGE__' ? '' : sepNorm;
   const qCond = qualityConditions || preprocessingSummary?.qualityConditions || {};
-  const cleanBody = { ...body, audioBase64, separatedVocalBase64, qualityConditions: qCond };
+  const learnedGlossary = sanitizeLearnedGlossary(rawGlossary);
+  const cleanBody = { ...body, audioBase64, separatedVocalBase64, qualityConditions: qCond, learnedGlossary };
 
   // If Cloud Gemini is unconfigured, run self-hosted Neural Whisper + FFmpeg Vocal Isolation directly
   if (!ai) {
@@ -1210,8 +1266,15 @@ async function runSingingTranscriptionPipeline(
         }))
         .filter((s: any) => s.end > s.start)
     : [];
+  const prevTailLines = Array.isArray(previousLinesTail)
+    ? previousLinesTail.slice(-3).map((s: any) => String(s || '').trim()).filter(Boolean)
+    : [];
+  const prevTailPrompt = prevTailLines.length
+    ? `\nContinuation context (immediately preceding lines already captured — avoid duplicating unless genuinely repeated in the music): ${prevTailLines.join(' / ')}`
+    : '';
+  const glossaryPrompt = formatLearnedGlossaryPrompt(learnedGlossary);
 
-  // Stage 3: Dedicated multilingual singing & speech recognition pass (gemini-3.5-transcribe)
+  // Stage 3: Dedicated multilingual singing & clip speech recognition pass (gemini-3.5-transcribe)
   onProgress?.({ stage: 3, event: 'stage', payload: { label: 'transcribing' } });
   let vocalTranscript = '';
   try {
@@ -1237,14 +1300,14 @@ async function runSingingTranscriptionPipeline(
         },
       },
       {
-        text: `Listen carefully to this audio recording as a specialized multilingual SINGING & SPEECH recognition model (format: ${audioFormat || 'audio'}, original sample rate: ${sampleRate || 'unknown'}Hz, window duration: ${winDur}s${separatedVocalBase64 ? ', vocal-enhanced stem provided' : ''}).${segHint}${qNote}
-1. Process actual SINGING voices (sustained vowels, vibrato, melisma, high belting, rap, spoken intros/outros) AND clear speech, NOT just casual conversation cadence.
-2. Output EVERY sung or spoken line verbatim on its own line in its EXACT original language & native script (French, Mandarin/Cantonese Chinese Simplified or Traditional, English, Spanish, German, Japanese, Korean, Italian, Portuguese, etc.; hint: ${lang && lang !== 'auto' && lang !== 'multi' ? lang : 'auto-detect multilingual & code-switching'}). NEVER translate lyrics.
-3. FRENCH PRECISION: Keep all elisions & apostrophes (j'ai, t'aime, qu'on, c'est, l'ombre, d'un, jusqu'à), mandatory accents & ligatures (é, è, ê, ë, à, â, ç, ù, û, î, ï, ô, œ), and distinguish sung homophones contextually (et/est, ces/ses/c'est/s'est, son/sont, on/ont, sans/s'en, où/ou). Resolve sung liaisons cleanly.
-4. CHINESE PRECISION (简体/繁體): Output pure continuous Hanzi with ZERO spaces between Chinese characters; resolve tonal homophones accurately using poetic lyric context (在/再, 的/得/地, 他/她/它, 做/作, 像/象, 心/星, 已/以); stay consistent in Simplified (zh-Hans) or Traditional (zh-Hant) unless mixed intentionally.${lang === 'zh-Hans' ? ' Strictly use Simplified Chinese (简体中文).' : lang === 'zh-Hant' ? ' Strictly use Traditional Chinese (繁體中文).' : ''}
-5. ENGLISH PRECISION: Preserve natural singing contractions & reductions faithfully (I'm, don't, won't, 'cause, gonna, wanna, runnin') without hallucinating extra syllables.
-6. CODE-SWITCHING: Preserve seamless transitions between French, Chinese, and English within the same song or same phrase accurately.
-7. Mark pure non-vocal instrumental passages as [INSTRUMENTAL]. If a phrase is genuinely masked/inaudible, mark [UNCLEAR] instead of inventing words.`,
+        text: `Listen carefully to this audio recording as a specialized multilingual SINGING, RAP & CLIP-PERFORMANCE speech recognition model (format: ${audioFormat || 'audio'}, original sample rate: ${sampleRate || 'unknown'}Hz, window duration: ${winDur}s${separatedVocalBase64 ? ', vocal-enhanced stem provided' : ''}).${segHint}${qNote}${glossaryPrompt}${prevTailPrompt}
+1. Process actual SINGING voices (sustained vowels, vibrato, melisma, high belting, rap) AND live clip dialogue / intros / outros seamlessly.
+2. Output EVERY sung or spoken phrase verbatim on its own line in its EXACT original language & native script — with highest mastery in **French (fr)**, **Chinese Simplified / Traditional (zh-Hans / zh-Hant)**, and **English (en)**, plus multilingual code-switching (hint: ${lang && lang !== 'auto' && lang !== 'multi' ? lang : 'auto-detect multilingual & code-switching'}). NEVER translate lyrics.
+3. FRENCH PRECISION (fr): Keep all elisions & apostrophes (j'ai, j'étais, j'aurais, t'aime, qu'on, c'est, l'ombre, d'un, jusqu'à, d'abord), mandatory accents & ligatures (é, è, ê, ë, à, â, ç, ù, û, î, ï, ô, œ), and resolve sung liaisons & homophones cleanly using sentence meaning (et/est, ces/ses/c'est/s'est, son/sont, on/ont, sans/s'en, où/ou).
+4. CHINESE PRECISION (简体中文 / 繁體中文): Output pure continuous Hanzi with ZERO spaces between Chinese characters; resolve tonal & poetic homophones from lyric semantics (在/再, 的/得/地, 他/她/它, 做/作, 像/象, 心/星, 已/以, 那/哪, 象/像); stay consistent in Simplified or Traditional.${lang === 'zh-Hans' ? ' Strictly output Simplified Chinese (简体中文).' : lang === 'zh-Hant' ? ' Strictly output Traditional Chinese (繁體中文).' : ''}
+5. ENGLISH PRECISION (en): Preserve natural singing contractions & reductions faithfully (I'm, don't, won't, 'cause, gonna, wanna, runnin') without inventing syllables during melismas.
+6. CODE-SWITCHING: Preserve seamless transitions between Chinese, French, and English within the same song or same phrase accurately.
+7. Mark pure non-vocal instrumental passages as [INSTRUMENTAL]. If a phrase is genuinely masked/inaudible, mark [UNCLEAR] instead of fabricating words.`,
       },
     ];
     const transcribeResp = await withTransientRetry(() =>
@@ -1253,9 +1316,10 @@ async function runSingingTranscriptionPipeline(
           model: 'gemini-3.5-transcribe',
           contents: transcribeParts,
         }),
-        45000,
+        38000,
         'gemini_transcribe_vocals',
       ),
+      1,
     );
     vocalTranscript = String(transcribeResp.text || '').trim();
     if (vocalTranscript) {
@@ -1276,7 +1340,7 @@ async function runSingingTranscriptionPipeline(
     }
   }
 
-  // Stage 4 & Stage 6: Singing-aware Forced Alignment & Validation (gemini-4-hydrogen, streamlined word schema)
+  // Stage 4 & Stage 6: Singing & Lip-Sync Forced Alignment (gemini-4-hydrogen with ThinkingLevel.LOW for fast, tight sync)
   onProgress?.({ stage: 4, event: 'stage', payload: { label: 'aligning' } });
   const stage1Hint = preprocessingSummary
     ? `\nStage 1-2 acoustic map: sampleRate=${preprocessingSummary.sampleRate || sampleRate}Hz, silenceCount=${preprocessingSummary.silenceCount ?? 0}, vocalSegments=${preprocessingSummary.vocalPhraseCount ?? cleanSegments.length}, instrumentalGaps=${preprocessingSummary.instrumentalGapCount ?? 0}.`
@@ -1284,21 +1348,24 @@ async function runSingingTranscriptionPipeline(
   const segAnchorText = cleanSegments.length
     ? `\nAcoustic vocal intervals (rel sec): ${cleanSegments.slice(0, 24).map((s: any) => `[${s.start}..${s.end}]`).join(', ')}.`
     : '';
-  const alignPrompt = `You are a multilingual singing-aware forced-alignment phonetician and lyric validator executing Stages 4-6.
-Analyze the original mix${separatedVocalBase64 ? ' AND center-vocal stem' : ''}.${vocalTranscript ? `\n\nStage 3 verbatim singing transcript (verify French/Chinese/English orthography, resolve homophones against the singing audio, and align every token accurately):\n${vocalTranscript}\n` : ''}${stage1Hint}${segAnchorText}
-Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Output strict structured JSON:
+  const alignPrompt = `You are a multilingual singing-and-lip-sync forced-alignment phonetician executing Stages 4-6 for sub-25ms subtitle lock.
+Analyze the original mix${separatedVocalBase64 ? ' AND center-vocal stem' : ''}.${vocalTranscript ? `\n\nStage 3 verbatim singing/clip transcript (verify French/Chinese/English orthography, resolve homophones against audio, and align every token to exact vocal onset & mouth closure):\n${vocalTranscript}\n` : ''}${stage1Hint}${segAnchorText}${glossaryPrompt}${prevTailPrompt}
+Preserve timeline starting at 0.000s of this audio window (${winDur}s total). CRITICAL SYNC RULES:
+- Set "start" to the exact millisecond the singer/performer opens articulation (consonant plosive / vowel onset), NEVER early inside instrumental intro.
+- Set "end" to the exact millisecond vocal phonation releases / mouth closes — NEVER stretch "end" through trailing silence or instrumental breaks!
+Output strict structured JSON:
 1. "audioType": "singing" | "speech" | "instrumental" | "combination".
-2. "language": primary BCP-47 code ("en","fr","zh-Hans","zh-Hant","es","de","ja","ko","it","pt","multi", or "instrumental"). Hint: ${lang || 'auto'}.
-3. "detectedLanguages": array of ALL distinct BCP-47 languages sung/spoken in order of prevalence (e.g. ["fr","en"] or ["zh-Hans","en"]).
+2. "language": primary BCP-47 code ("fr","zh-Hans","zh-Hant","en","multi", or other BCP-47 / "instrumental"). Hint: ${lang || 'auto'}.
+3. "detectedLanguages": array of ALL distinct BCP-47 languages sung/spoken in order of prevalence (e.g. ["fr","en"], ["zh-Hans","en"]).
 4. "detectedSpeakers": array of active performers (e.g. ["Lead"], ["Lead","Backing"]).
 5. "hasBackingVocals", "hasUnclearSections", "hasInstrumentalSections", "hasRepeatedChorus": booleans.
 6. "sections": ordered sections { "type", "label", "start", "end", "isRepeat" }.
 7. "missingVocalGaps": array of { "start", "end", "reason" } only when audible singing cannot be deciphered.
 8. "lines": chronological array covering EVERY sung line, speech phrase, or instrumental break:
-   - "text": Exact verbatim lyric in original script (accurate French elisions/accents, crisp Hanzi without spaces, natural English contractions), "[INSTRUMENTAL]", or "[Unclear vocal]".
-   - "start" & "end": Exact vocal onset & release timestamps in seconds (3 decimals) aligned to real singing attacks (never evenly guessed).
+   - "text": Exact verbatim lyric in original script (accurate French elisions/accents, continuous Hanzi with ZERO spaces, natural English contractions), "[INSTRUMENTAL]", or "[Unclear vocal]".
+   - "start" & "end": Exact vocal onset & mouth-closure release timestamps in seconds (3 decimals) aligned to real singing attacks & decay (never evenly guessed, never stretched across rests).
    - "section", "vocalType", "language", "speaker", "recognitionConfidence" (0..1), "alignmentConfidence" (0..1), "flags", "validationNote", "isRepeatedChorus", "backingText", "unclear".
-   - "words": aligned tokens (for Chinese output EVERY individual Hanzi character as a token; for Japanese/Korean syllable/mora clusters; for French/English preserve contractions like "j'ai" or "don't" cleanly): { "text", "start", "end", "recognitionConfidence", "alignmentConfidence", "speaker", "flags" }.
+   - "words": aligned tokens (for Chinese output EVERY individual Hanzi character as a token; for French/English preserve contractions like "j'ai" or "don't" cleanly): { "text", "start", "end", "recognitionConfidence", "alignmentConfidence", "speaker", "flags" }.
 9. "title" & "artist": only if clearly identified, else "".`;
 
   const alignContents: any[] = [
@@ -1328,6 +1395,7 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
           model: 'gemini-4-hydrogen',
           contents: alignContents,
           config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -1413,9 +1481,10 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
             },
           },
         }),
-        55000,
+        45000,
         'gemini_transcribe_align',
       ),
+      1,
     );
     parsed = JSON.parse(response.text || '{}');
   } catch (alignErr: any) {
@@ -1460,6 +1529,7 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
     declaredLanguage: String(parsed?.language || 'auto'),
     declaredLanguages: Array.isArray(parsed?.detectedLanguages) ? parsed.detectedLanguages : [],
     qualityConditions: qCond,
+    learnedGlossary,
   });
   const lines = postRes.lines;
 

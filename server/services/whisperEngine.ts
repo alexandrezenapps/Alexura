@@ -14,6 +14,7 @@ import {
 import {
   postProcessTranscribedLines,
   type PostProcessQualityConditions,
+  type LearnedGlossaryHint,
 } from './aiTranscriptionPostProcessor.ts';
 
 export interface WhisperWordToken {
@@ -283,6 +284,111 @@ function inferPrimaryScriptLang(text: string, hintLang = 'auto'): string {
   return 'en';
 }
 
+/* 10ms RMS + positive vocal-onset flux detector directly on 16kHz PCM for millisecond lip-tight word & phrase snapping */
+export function snapWordBoundariesToPcm16k(
+  tokens: Array<{ text: string; start: number; end: number; conf: number; clarity: number }>,
+  pcm: Float32Array,
+  clipDurationSec: number,
+  sr = 16000,
+): Array<{ text: string; start: number; end: number; conf: number; clarity: number; alignConf: number }> {
+  if (!tokens.length || !pcm.length) {
+    return tokens.map(t => ({ ...t, alignConf: 0.84 }));
+  }
+  const hop = Math.max(1, Math.round(sr / 100)); // 10ms frame resolution (100 Hz)
+  const nFrames = Math.floor(pcm.length / hop);
+  if (nFrames < 4) {
+    return tokens.map(t => ({ ...t, alignConf: 0.84 }));
+  }
+
+  const rmsEnv = new Float32Array(nFrames);
+  let rmsSum = 0;
+  for (let f = 0; f < nFrames; f++) {
+    const i0 = f * hop;
+    const i1 = Math.min(pcm.length, i0 + hop);
+    let s = 0;
+    for (let i = i0; i < i1; i++) s += pcm[i] * pcm[i];
+    const r = Math.sqrt(s / Math.max(1, i1 - i0));
+    rmsEnv[f] = r;
+    rmsSum += r;
+  }
+  const sorted = Float32Array.from(rmsEnv).sort();
+  const noiseFloor = sorted[Math.floor(nFrames * 0.18)] || (rmsSum / nFrames) * 0.25;
+  const p90 = sorted[Math.floor(nFrames * 0.90)] || 0.08;
+  const normDenom = Math.max(1e-4, p90 - noiseFloor);
+
+  const onsetFlux = new Float32Array(nFrames);
+  for (let f = 1; f < nFrames; f++) {
+    const delta = rmsEnv[f] - rmsEnv[f - 1] * 0.88;
+    const prevSilenceBoost = rmsEnv[f - 1] < noiseFloor * 1.85 && rmsEnv[f] > noiseFloor * 2.1 ? 0.35 : 0;
+    onsetFlux[f] = Math.max(0, delta / normDenom) + prevSilenceBoost;
+  }
+
+  const out: Array<{ text: string; start: number; end: number; conf: number; clarity: number; alignConf: number }> = [];
+  let prevEnd = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const tk = tokens[i];
+    let s = Math.max(prevEnd, tk.start);
+    let e = Math.min(clipDurationSec, Math.max(s + 0.035, tk.end));
+    const nextStart = i + 1 < tokens.length ? Math.max(s + 0.04, tokens[i + 1].start) : clipDurationSec;
+
+    // 1) Snap onset onto crisp vocal transient within [-80ms .. +90ms]
+    const cF = Math.round(s * 100);
+    const loF = Math.max(Math.ceil(prevEnd * 100), cF - 8);
+    const hiF = Math.min(nFrames - 1, Math.floor((e - 0.025) * 100), cF + 9);
+    let bestF = cF;
+    let bestScore = -1;
+    let avgFlux = 0;
+    let cnt = 0;
+    for (let f = loF; f <= hiF; f++) {
+      const distPen = 1 - 0.22 * (Math.abs(f - cF) / 9);
+      const sc = onsetFlux[f] * distPen;
+      avgFlux += onsetFlux[f];
+      cnt++;
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestF = f;
+      }
+    }
+    const snapped = bestScore > Math.max(0.12, (avgFlux / Math.max(1, cnt)) * 1.45);
+    if (snapped) {
+      const candS = bestF / 100;
+      if (candS >= prevEnd && candS < e - 0.025) {
+        s = candS;
+      }
+    }
+
+    // 2) Trim trailing unvoiced silence tail so mouth/lip closure aligns cleanly
+    const fStart = Math.max(0, Math.round(s * 100));
+    let fEnd = Math.min(nFrames - 1, Math.round(Math.min(nextStart, e) * 100));
+    let localPeak = 0;
+    for (let f = fStart; f <= fEnd; f++) if (rmsEnv[f] > localPeak) localPeak = rmsEnv[f];
+    const tailThr = Math.max(noiseFloor * 1.65, localPeak * 0.14);
+    const fMinKeep = Math.min(fEnd, fStart + 4);
+    while (fEnd > fMinKeep && rmsEnv[fEnd] < tailThr && (Math.round(e * 100) - fEnd) < 35) {
+      fEnd--;
+    }
+    const trimmedE = fEnd / 100;
+    if (trimmedE >= s + 0.035 && trimmedE <= e) {
+      e = trimmedE;
+    }
+
+    const alignConf = snapped && localPeak > noiseFloor * 2.2
+      ? Math.min(0.95, 0.87 + Math.min(0.08, bestScore * 0.12))
+      : localPeak > noiseFloor * 1.6
+        ? 0.84
+        : 0.72;
+
+    prevEnd = e;
+    out.push({
+      ...tk,
+      start: +s.toFixed(3),
+      end: +e.toFixed(3),
+      alignConf: +alignConf.toFixed(3),
+    });
+  }
+  return out;
+}
+
 function buildKaraokeLinesFromWhisperChunks(
   rawChunks: Array<{ text?: string; timestamp?: [number | null, number | null] }>,
   pcm: Float32Array,
@@ -338,27 +444,30 @@ function buildKaraokeLinesFromWhisperChunks(
   if (!cleanTokens.length) return [];
 
   // Collapse spurious 3+ identical short-word ASR loops caused by sustained musical notes
-  const dedupedTokens: typeof cleanTokens = [];
+  const dedupedRaw: typeof cleanTokens = [];
   for (const tk of cleanTokens) {
     const nCur = tk.text.toLowerCase().replace(/[^a-z0-9à-ÿ\u4e00-\u9fff]/g, '');
-    const dLen = dedupedTokens.length;
+    const dLen = dedupedRaw.length;
     if (
       dLen >= 2 &&
       nCur &&
       nCur.length <= 12 &&
-      dedupedTokens[dLen - 1].text.toLowerCase().replace(/[^a-z0-9à-ÿ\u4e00-\u9fff]/g, '') === nCur &&
-      dedupedTokens[dLen - 2].text.toLowerCase().replace(/[^a-z0-9à-ÿ\u4e00-\u9fff]/g, '') === nCur &&
-      tk.start - dedupedTokens[dLen - 1].end < 0.35
+      dedupedRaw[dLen - 1].text.toLowerCase().replace(/[^a-z0-9à-ÿ\u4e00-\u9fff]/g, '') === nCur &&
+      dedupedRaw[dLen - 2].text.toLowerCase().replace(/[^a-z0-9à-ÿ\u4e00-\u9fff]/g, '') === nCur &&
+      tk.start - dedupedRaw[dLen - 1].end < 0.35
     ) {
       continue;
     }
-    dedupedTokens.push(tk);
+    dedupedRaw.push(tk);
   }
+
+  // Snap word onsets & trailing releases directly against 10ms 16kHz isolated vocal PCM
+  const dedupedTokens = snapWordBoundariesToPcm16k(dedupedRaw, pcm, clipDurationSec);
 
   // Regroup word stream into singable karaoke phrases (tight breath splits + CJK char/word cap awareness)
   const isCjkLike = (t: string) => /^[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff]/.test(t);
-  const groups: Array<typeof cleanTokens> = [];
-  let curGroup: typeof cleanTokens = [];
+  const groups: Array<typeof dedupedTokens> = [];
+  let curGroup: typeof dedupedTokens = [];
 
   for (let i = 0; i < dedupedTokens.length; i++) {
     const tk = dedupedTokens[i];
@@ -397,6 +506,7 @@ function buildKaraokeLinesFromWhisperChunks(
     lineText = lineText.trim();
 
     const avgRec = +(grp.reduce((a, x) => a + x.conf, 0) / grp.length).toFixed(3);
+    const avgAlign = +(grp.reduce((a, x) => a + x.alignConf, 0) / grp.length).toFixed(3);
     const langDetected = inferPrimaryScriptLang(lineText, hintLang);
 
     const words: WhisperWordToken[] = grp.map(tk => ({
@@ -404,11 +514,11 @@ function buildKaraokeLinesFromWhisperChunks(
       start: +(tk.start + offsetSec).toFixed(3),
       end: +(Math.max(tk.start + 0.025, tk.end) + offsetSec).toFixed(3),
       recognitionConfidence: +tk.conf.toFixed(3),
-      alignmentConfidence: 0.87,
+      alignmentConfidence: +tk.alignConf.toFixed(3),
       audioClarity: +tk.clarity.toFixed(3),
       vocalOverlap: 0.12,
       speaker: 'Lead',
-      flags: tk.conf < 0.72 ? ['uncertain_word'] : [],
+      flags: tk.conf < 0.72 ? ['uncertain_word'] : tk.alignConf < 0.74 ? ['uncertain_boundary'] : [],
     }));
 
     return {
@@ -420,12 +530,12 @@ function buildKaraokeLinesFromWhisperChunks(
       language: langDetected,
       speaker: 'Lead',
       recognitionConfidence: avgRec,
-      alignmentConfidence: 0.87,
+      alignmentConfidence: avgAlign,
       isRepeatedChorus: false,
       backingText: '',
       unclear: false,
       isInstrumentalSection: false,
-      flags: avgRec < 0.72 ? ['uncertain_word'] : [],
+      flags: avgRec < 0.72 ? ['uncertain_word'] : avgAlign < 0.74 ? ['uncertain_boundary'] : [],
       validationNote: '',
       words,
     };
@@ -439,6 +549,7 @@ export async function transcribeWithWhisper(params: {
   chunkStartSec?: number;
   chunkDurationSec?: number;
   qualityConditions?: PostProcessQualityConditions;
+  learnedGlossary?: LearnedGlossaryHint;
   onProgress?: (evt: { stage: number; event: string; payload?: any }) => void;
 }): Promise<WhisperTranscribeResult> {
   const {
@@ -448,6 +559,7 @@ export async function transcribeWithWhisper(params: {
     chunkStartSec = 0,
     chunkDurationSec = 30,
     qualityConditions = {},
+    learnedGlossary,
     onProgress,
   } = params;
   const offsetSec = Math.max(0, Number(chunkStartSec) || 0);
@@ -534,6 +646,7 @@ export async function transcribeWithWhisper(params: {
     lines: draftLines,
     langHint: lang,
     qualityConditions,
+    learnedGlossary,
   });
   const lines = postProcessed.lines as WhisperKaraokeLine[];
   const previewLines = lines.map(l => l.text).filter(Boolean);
@@ -561,7 +674,7 @@ export async function transcribeWithWhisper(params: {
     hasBackingVocals: false,
     hasUnclearSections: postProcessed.reviewRequiredCount > 0,
     hasInstrumentalSections: isPureInst,
-    hasRepeatedChorus: false,
+    hasRepeatedChorus: lines.some(l => l.isRepeatedChorus),
     isInstrumental: isPureInst,
     lines,
     rawTranscript: previewLines.join('\n') || rawText,

@@ -1244,6 +1244,366 @@ J.getMomentCoordinationSnapshot = (analysis, lineObj, activeWord, t) => {
   };
 };
 
+/* Music + Lyrics Best-Moment Convergence Engine:
+   Blends vocal attack transients, sustained harmonic voicing, and musical beat grid
+   to pinpoint the strongest entry/anchor timestamps around a lyric line. */
+J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}) => {
+  const duration = Number(analysis && analysis.duration) || Number(options.duration) || 0;
+  const att = analysis && (analysis.wordAttack100 || analysis.vocalOnset);
+  const env = analysis && (analysis.vocalEnv100 || analysis.vocalEnergy);
+  const vad = analysis && analysis.voicing100;
+  const con = analysis && analysis.consonantFlux100;
+  const fr = (analysis && (analysis.vocalEnv100 ? analysis.fineRate : analysis.energyRate)) || 100;
+  const beatArr = Array.isArray(beats) && beats.length
+    ? beats
+    : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
+
+  const anchor = Number.isFinite(Number(options.centerTime))
+    ? Number(options.centerTime)
+    : (lineObj && Number.isFinite(Number(lineObj.start)) ? Number(lineObj.start) : 0);
+  const minBound = Math.max(0, Number.isFinite(Number(options.minBound)) ? Number(options.minBound) : anchor - 2.2);
+  const maxBound = Math.max(
+    minBound + 0.4,
+    Math.min(
+      duration > 0 ? duration : Infinity,
+      Number.isFinite(Number(options.maxBound)) ? Number(options.maxBound) : anchor + 2.6,
+    ),
+  );
+  const maxResults = Math.max(1, Math.min(6, Number(options.limit) || 3));
+
+  const nearestBeatInfo = (sec) => {
+    if (!beatArr.length) return { beatTime: null, distMs: 999, beatScore: 0 };
+    let lo = 0, hi = beatArr.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (beatArr[mid] < sec) lo = mid + 1; else hi = mid;
+    }
+    let bestD = Infinity, bestB = beatArr[lo];
+    for (let k = Math.max(0, lo - 1); k <= Math.min(beatArr.length - 1, lo + 1); k++) {
+      const d = Math.abs(beatArr[k] - sec);
+      if (d < bestD) { bestD = d; bestB = beatArr[k]; }
+    }
+    const distMs = Math.round(bestD * 1000);
+    const beatScore = bestD <= 0.14 ? Math.max(0, 1 - bestD / 0.14) : 0;
+    return { beatTime: +bestB.toFixed(3), distMs, beatScore };
+  };
+
+  const candidates = [];
+  const hasAcoustic = Boolean(att && att.length && env && env.length && fr > 0);
+
+  if (hasAcoustic) {
+    const idx0 = Math.max(0, Math.floor(minBound * fr));
+    const idx1 = Math.min(att.length - 1, Math.ceil(maxBound * fr));
+    let maxEnv = 1e-4;
+    for (let f = idx0; f <= idx1; f++) if (env[f] > maxEnv) maxEnv = env[f];
+
+    // Evaluate every 20ms step to detect vocal attack peaks + sustained follow-through
+    const step = Math.max(1, Math.round(fr / 50));
+    for (let f = idx0; f <= idx1; f += step) {
+      const sec = f / fr;
+      // Local peak attack in +/- 30ms neighborhood
+      const p0 = Math.max(idx0, f - Math.round(0.03 * fr));
+      const p1 = Math.min(idx1, f + Math.round(0.03 * fr));
+      let peakF = f, peakA = att[f];
+      for (let p = p0; p <= p1; p++) {
+        if (att[p] > peakA) { peakA = att[p]; peakF = p; }
+      }
+      const peakSec = peakF / fr;
+      if (peakSec < minBound || peakSec > maxBound) continue;
+
+      // Sustain energy over next 180ms confirms real singing rather than transient click
+      const s0 = peakF;
+      const s1 = Math.min(env.length - 1, peakF + Math.round(0.18 * fr));
+      let sumEnv = 0, sumVad = 0, cnt = 0;
+      for (let s = s0; s <= s1; s++) {
+        sumEnv += env[s];
+        if (vad) sumVad += vad[s];
+        cnt++;
+      }
+      const sustainEnv = cnt ? Math.min(1, (sumEnv / cnt) / Math.max(1e-4, maxEnv * 0.72)) : 0;
+      const sustainVad = (cnt && vad) ? (sumVad / cnt) : sustainEnv;
+      const consPeak = con ? Math.min(1, con[peakF] / Math.max(1e-4, maxEnv)) : 0;
+      const vocalScore = Math.min(1, 0.52 * peakA + 0.28 * sustainEnv + 0.12 * sustainVad + 0.08 * consPeak);
+
+      const bInfo = nearestBeatInfo(peakSec);
+      const anchorProximity = Math.max(0, 1 - Math.min(1, Math.abs(peakSec - anchor) / 2.2));
+      const beatDistMs = bInfo.distMs;
+      const hasBeatLock = beatDistMs <= 75;
+      const hasStrongVocal = peakA >= 0.10 && sustainEnv >= 0.22;
+
+      if (!hasStrongVocal && bInfo.beatScore < 0.72) continue;
+
+      // Convergence bonus when vocal onset and musical beat land together
+      const fusionBonus = (hasBeatLock && hasStrongVocal) ? 0.18 : 0;
+      const total = Math.min(
+        0.99,
+        0.54 * vocalScore + 0.28 * bInfo.beatScore + 0.10 * anchorProximity + fusionBonus,
+      );
+
+      let kind = 'vocal';
+      if (hasBeatLock && hasStrongVocal) kind = 'fusion';
+      else if (!hasStrongVocal && bInfo.beatScore >= 0.72) kind = 'beat';
+
+      candidates.push({
+        time: +peakSec.toFixed(3),
+        score: Math.round(total * 100),
+        kind,
+        converged: kind === 'fusion',
+        beatTime: bInfo.beatTime,
+        beatDistMs,
+        attackStrength: +peakA.toFixed(3),
+        vocalPresence: +sustainEnv.toFixed(2),
+        vocalAttackPct: Math.round(Math.min(1, peakA / 0.85) * 100),
+        beatMatchPct: Math.round(bInfo.beatScore * 100),
+        sustainPct: Math.round(sustainEnv * 100),
+      });
+    }
+  }
+
+  // Always include nearest musical beat candidates if few acoustic peaks were found
+  if (beatArr.length) {
+    for (let i = 0; i < beatArr.length; i++) {
+      const b = beatArr[i];
+      if (b < minBound || b > maxBound) continue;
+      const anchorProx = Math.max(0, 1 - Math.min(1, Math.abs(b - anchor) / 2.2));
+      let envAtB = 0.25, attAtB = 0;
+      if (hasAcoustic) {
+        const bf = Math.max(0, Math.min(env.length - 1, Math.round(b * fr)));
+        envAtB = Math.min(1, (env[bf] || 0) * 2.5);
+        attAtB = att[bf] || 0;
+      }
+      const bScore = Math.min(0.95, 0.50 + 0.26 * envAtB + 0.12 * attAtB + 0.12 * anchorProx);
+      candidates.push({
+        time: +b.toFixed(3),
+        score: Math.round(bScore * 100),
+        kind: (attAtB >= 0.12 && envAtB >= 0.25) ? 'fusion' : 'beat',
+        converged: attAtB >= 0.12 && envAtB >= 0.25,
+        beatTime: +b.toFixed(3),
+        beatDistMs: 0,
+        attackStrength: +attAtB.toFixed(3),
+        vocalPresence: +envAtB.toFixed(2),
+        vocalAttackPct: Math.round(Math.min(1, attAtB / 0.85) * 100),
+        beatMatchPct: 100,
+        sustainPct: Math.round(envAtB * 100),
+      });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score || Math.abs(a.time - anchor) - Math.abs(b.time - anchor));
+  const deduped = [];
+  for (const cand of candidates) {
+    if (deduped.some(existing => Math.abs(existing.time - cand.time) < 0.22)) continue;
+    deduped.push(cand);
+    if (deduped.length >= maxResults) break;
+  }
+
+  if (!deduped.length && Number.isFinite(anchor)) {
+    deduped.push({
+      time: +Math.max(0, anchor).toFixed(3),
+      score: 62,
+      kind: 'anchor',
+      converged: false,
+      beatTime: null,
+      beatDistMs: 999,
+      attackStrength: 0,
+      vocalPresence: 0.5,
+    });
+  }
+
+  return {
+    best: deduped[0] || null,
+    candidates: deduped,
+    hasAudio: hasAcoustic,
+    hasBeats: beatArr.length > 0,
+  };
+};
+
+/* Real-time upcoming optimal convergence window relative to playhead t */
+J.getNextOptimalMoment = (analysis, beats, t, targetTime = null, lookAhead = 2.4) => {
+  const now = Number(t) || 0;
+  const att = analysis && (analysis.wordAttack100 || analysis.vocalOnset);
+  const env = analysis && (analysis.vocalEnv100 || analysis.vocalEnergy);
+  const fr = (analysis && (analysis.vocalEnv100 ? analysis.fineRate : analysis.energyRate)) || 100;
+  const beatArr = Array.isArray(beats) && beats.length
+    ? beats
+    : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
+  const loT = Math.max(0, now - 0.08);
+  const hiT = now + Math.max(0.5, lookAhead);
+
+  const peaks = [];
+  if (att && att.length && fr > 0) {
+    const f0 = Math.max(0, Math.floor(loT * fr));
+    const f1 = Math.min(att.length - 1, Math.ceil(hiT * fr));
+    const step = Math.max(1, Math.round(fr / 50));
+    for (let f = f0; f <= f1; f += step) {
+      if (att[f] < 0.12) continue;
+      const ft = f / fr;
+      // Check nearest beat within 65ms
+      let nearBeat = false;
+      for (let bi = 0; bi < beatArr.length; bi++) {
+        const b = beatArr[bi];
+        if (b < ft - 0.08) continue;
+        if (b > ft + 0.08) break;
+        nearBeat = true; break;
+      }
+      const eVal = env ? Math.min(1, (env[f] || 0) * 3) : 0.5;
+      const sc = Math.round(Math.min(99, (0.58 * att[f] + 0.22 * eVal + (nearBeat ? 0.24 : 0)) * 100));
+      if (!peaks.some(p => Math.abs(p.time - ft) < 0.16)) {
+        peaks.push({
+          time: +ft.toFixed(3),
+          score: sc,
+          converged: nearBeat,
+          kind: nearBeat ? 'fusion' : 'vocal',
+        });
+      }
+    }
+  }
+  if (!peaks.length && beatArr.length) {
+    for (let bi = 0; bi < beatArr.length; bi++) {
+      const b = beatArr[bi];
+      if (b < loT) continue;
+      if (b > hiT) break;
+      peaks.push({ time: +b.toFixed(3), score: 74, converged: false, kind: 'beat' });
+    }
+  }
+
+  let next = null;
+  if (Number.isFinite(targetTime) && targetTime >= loT && targetTime <= hiT) {
+    const matchPeak = peaks.find(p => Math.abs(p.time - targetTime) <= 0.14);
+    next = {
+      time: +targetTime.toFixed(3),
+      deltaSec: +(targetTime - now).toFixed(3),
+      score: matchPeak ? Math.max(82, matchPeak.score) : 80,
+      converged: Boolean(matchPeak && matchPeak.converged),
+      kind: matchPeak ? matchPeak.kind : 'target',
+    };
+  } else if (peaks.length) {
+    const future = peaks.filter(p => p.time >= now - 0.06).sort((a, b) => a.time - b.time);
+    const chosen = future[0] || peaks[0];
+    next = {
+      time: chosen.time,
+      deltaSec: +(chosen.time - now).toFixed(3),
+      score: chosen.score,
+      converged: chosen.converged,
+      kind: chosen.kind,
+    };
+  }
+
+  return { next, markers: peaks.slice(0, 12) };
+};
+
+/* Whole-song Music + Lyrics Coordination Audit (Step 6 Validation summary) */
+J.evaluateSongCoordination = (analysis, beats, lines = []) => {
+  const lyricLines = (Array.isArray(lines) ? lines : []).filter(l => l && !l.interlude && String(l.text || '').trim());
+  const totalLines = lyricLines.length;
+  if (!totalLines) {
+    return {
+      totalLines: 0,
+      syncedLines: 0,
+      avgScore: 0,
+      avgDriftMs: 0,
+      beatLockedPct: 0,
+      readyToFinish: false,
+      weakestLineIdx: -1,
+    };
+  }
+  const beatArr = Array.isArray(beats) && beats.length
+    ? beats
+    : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
+
+  let scoreSum = 0;
+  let driftSum = 0;
+  let syncedLines = 0;
+  let beatLocked = 0;
+  let weakestScore = 101;
+  let weakestLineIdx = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    if (!ln || ln.interlude || !String(ln.text || '').trim()) continue;
+    const words = Array.isArray(ln.wordsTimed) && ln.wordsTimed.length
+      ? ln.wordsTimed
+      : [{ text: ln.text, start: ln.start, end: ln.end, validated: !!ln.validated }];
+    const coh = J.analyzeLineVocalCoordination(analysis, words, ln.start, ln.visEnd || ln.end);
+    scoreSum += coh.score;
+    driftSum += coh.avgAbsErrMs;
+    if (coh.score >= 75) syncedLines++;
+    if (coh.score < weakestScore) {
+      weakestScore = coh.score;
+      weakestLineIdx = i;
+    }
+    if (beatArr.length) {
+      let minD = Infinity;
+      for (let b = 0; b < beatArr.length; b++) {
+        const d = Math.abs(beatArr[b] - ln.start);
+        if (d < minD) minD = d;
+        if (beatArr[b] > ln.start + 0.18) break;
+      }
+      if (minD <= 0.085) beatLocked++;
+    }
+  }
+
+  const avgScore = Math.round(scoreSum / totalLines);
+  const avgDriftMs = Math.round(driftSum / totalLines);
+  const beatLockedPct = beatArr.length ? Math.round((beatLocked / totalLines) * 100) : 0;
+
+  return {
+    totalLines,
+    syncedLines,
+    avgScore,
+    avgDriftMs,
+    beatLockedPct,
+    readyToFinish: avgScore >= 72 || syncedLines >= Math.ceil(totalLines * 0.6),
+    weakestLineIdx,
+    weakestScore: weakestScore <= 100 ? weakestScore : 0,
+  };
+};
+
+/* Snap untimed (or optionally all unlocked) lyric lines onto their highest-scoring Voice+Beat convergence anchors monotonically */
+J.autoAnchorAllLinesOptimal = (analysis, beats, lines = [], existingLineTimes = {}, overwriteExisting = false) => {
+  const out = Object.assign({}, existingLineTimes || {});
+  if (!Array.isArray(lines) || !lines.length) return { lineTimes: out, anchoredCount: 0, avgScore: 0 };
+  let prevAnchor = 0;
+  let anchoredCount = 0;
+  let scoreSum = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    if (!ln || ln.interlude) {
+      if (out[i] != null) prevAnchor = Math.max(prevAnchor, Number(out[i]) + 0.2);
+      continue;
+    }
+    if (!overwriteExisting && out[i] != null) {
+      prevAnchor = Math.max(prevAnchor, Number(out[i]) + 0.15);
+      continue;
+    }
+    const base = Number.isFinite(Number(ln.start)) ? Number(ln.start) : prevAnchor + 0.4;
+    const nextLn = i + 1 < lines.length ? lines[i + 1] : null;
+    const upperCap = nextLn && Number.isFinite(Number(nextLn.start)) ? Math.max(base + 0.35, Number(nextLn.start) - 0.12) : base + 1.4;
+    const minB = Math.max(prevAnchor + 0.12, base - 0.65);
+    const maxB = Math.max(minB + 0.3, Math.min(upperCap, base + 0.95));
+    const found = J.findOptimalSyncMoments(analysis, beats, ln, {
+      centerTime: Math.max(minB, base),
+      minBound: minB,
+      maxBound: maxB,
+      limit: 1,
+    });
+    if (found && found.best && found.best.score >= 55) {
+      out[i] = found.best.time;
+      prevAnchor = Math.max(prevAnchor, found.best.time + 0.15);
+      scoreSum += found.best.score;
+      anchoredCount++;
+    } else {
+      prevAnchor = Math.max(prevAnchor, base + 0.15);
+    }
+  }
+  return {
+    lineTimes: out,
+    anchoredCount,
+    avgScore: anchoredCount ? Math.round(scoreSum / anchoredCount) : 0,
+  };
+};
+
 const blobToBase64 = (blob) => new Promise((res, rej) => {
   const reader = new FileReader();
   reader.onload = () => {
@@ -2789,6 +3149,303 @@ J.audioMonoWav = (buffer, maxSeconds = 300, targetSampleRate = 16000) => {
   return J.audioMonoWavWindow(buffer, 0, maxSeconds, targetSampleRate);
 };
 
+/* Tri-Lingual Adaptive Vocabulary Learner (French · Chinese · English · Custom)
+   Learns user edits, diacritics, elisions, CJK phrases, and artist terms across sessions */
+J.aiVocabLearner = (() => {
+  const STORAGE_KEY = 'alexura.aiVocab.v1';
+  const MAX_PER_BUCKET = 40;
+  let memoryCache = null;
+
+  const emptyStore = () => ({ fr: [], zh: [], en: [], custom: [] });
+
+  const readStorage = () => {
+    if (memoryCache) return memoryCache;
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            memoryCache = {
+              fr: Array.isArray(parsed.fr) ? parsed.fr.slice(0, MAX_PER_BUCKET) : [],
+              zh: Array.isArray(parsed.zh) ? parsed.zh.slice(0, MAX_PER_BUCKET) : [],
+              en: Array.isArray(parsed.en) ? parsed.en.slice(0, MAX_PER_BUCKET) : [],
+              custom: Array.isArray(parsed.custom) ? parsed.custom.slice(0, MAX_PER_BUCKET) : [],
+            };
+            return memoryCache;
+          }
+        }
+      }
+    } catch (e) {}
+    memoryCache = emptyStore();
+    return memoryCache;
+  };
+
+  const writeStorage = (store) => {
+    memoryCache = store;
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.setItem === 'function') {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+      }
+    } catch (e) {}
+  };
+
+  const FR_HINT_RE = /[àâäéèêëîïôöùûüÿçœæ]|^(?:c'est|j'ai|t'as|l'amour|qu'on|d'un|d'une|jusqu'|lorsqu'|puisqu')/i;
+  const CJK_RE = /[\u4e00-\u9fff\u3400-\u4dbf]{2,}/g;
+  const WORD_RE = /[A-Za-zÀ-ÿ\u0152\u0153]+(?:['’\-][A-Za-zÀ-ÿ\u0152\u0153]+)*/g;
+
+  const classifyTerm = (term, langHint = 'auto') => {
+    const clean = String(term || '').trim();
+    if (!clean || clean.length > 44) return null;
+    if (/^[\u4e00-\u9fff\u3400-\u4dbf]{2,10}$/.test(clean)) return 'zh';
+    if (!/[A-Za-zÀ-ÿ\u0152\u0153]/.test(clean)) return 'custom';
+    const lh = String(langHint || '').toLowerCase();
+    if (FR_HINT_RE.test(clean)) return 'fr';
+    if (lh.startsWith('fr')) return clean.length >= 3 || clean.includes("'") || clean.includes('’') ? 'fr' : null;
+    if (lh.startsWith('en')) return clean.length >= 3 || clean.includes("'") || clean.includes('’') ? 'en' : null;
+    if (clean.includes("'") || clean.includes('’')) {
+      return /^(?:c|j|l|m|t|s|n|d|qu)['’]/i.test(clean) ? 'fr' : 'en';
+    }
+    if (clean.length >= 4) return 'custom';
+    return null;
+  };
+
+  const pushTerm = (store, bucket, term) => {
+    if (!bucket || !store[bucket]) return false;
+    const clean = String(term || '').trim().replace(/\s+/g, ' ');
+    if (clean.length < 2 || clean.length > 44) return false;
+    const norm = clean.toLowerCase();
+    const list = store[bucket];
+    const existIdx = list.findIndex(x => String(x).toLowerCase() === norm);
+    if (existIdx === 0 && list[0] === clean) return false;
+    if (existIdx >= 0) list.splice(existIdx, 1);
+    list.unshift(clean);
+    if (list.length > MAX_PER_BUCKET) list.length = MAX_PER_BUCKET;
+    return true;
+  };
+
+  const extractTerms = (text) => {
+    const src = String(text || '').replace(/\[interlude[^\]]*\]/gi, ' ');
+    const out = [];
+    const cjkMatches = src.match(CJK_RE) || [];
+    for (const seg of cjkMatches) {
+      if (seg.length <= 6) {
+        out.push(seg);
+      } else {
+        for (let i = 0; i <= seg.length - 2; i += 2) {
+          out.push(seg.slice(i, Math.min(seg.length, i + 4)));
+          if (out.length >= 24) break;
+        }
+      }
+    }
+    const wordMatches = src.match(WORD_RE) || [];
+    for (const w of wordMatches) {
+      if (w.length >= 3 || w.includes("'") || w.includes('’')) out.push(w);
+    }
+    return out;
+  };
+
+  return {
+    load: () => {
+      const s = readStorage();
+      return { fr: s.fr.slice(), zh: s.zh.slice(), en: s.en.slice(), custom: s.custom.slice() };
+    },
+    learnFromEdits: (prevText, nextText, langHint = 'auto') => {
+      const prevStr = String(prevText || '');
+      const nextStr = String(nextText || '');
+      if (!nextStr.trim() || prevStr.trim() === nextStr.trim()) return 0;
+      const prevSet = new Set(extractTerms(prevStr).map(t => t.toLowerCase()));
+      const nextTerms = extractTerms(nextStr);
+      const store = readStorage();
+      let learned = 0;
+      for (const term of nextTerms) {
+        if (prevSet.has(term.toLowerCase()) && prevStr.includes(term)) continue;
+        const bucket = classifyTerm(term, langHint);
+        if (bucket && pushTerm(store, bucket, term)) learned++;
+      }
+      if (learned > 0) writeStorage(store);
+      return learned;
+    },
+    learnFromText: (text, langHint = 'auto') => {
+      const clean = String(text || '').trim();
+      if (!clean) return 0;
+      const terms = extractTerms(clean);
+      const store = readStorage();
+      let learned = 0;
+      for (const term of terms.slice(0, 18)) {
+        const bucket = classifyTerm(term, langHint);
+        if (bucket && pushTerm(store, bucket, term)) learned++;
+      }
+      if (learned > 0) writeStorage(store);
+      return learned;
+    },
+    getGlossary: (limitPerLang = 14) => {
+      const lim = Math.max(1, Math.min(28, Number(limitPerLang) || 14));
+      const s = readStorage();
+      return {
+        fr: s.fr.slice(0, lim),
+        zh: s.zh.slice(0, lim),
+        en: s.en.slice(0, lim),
+        custom: s.custom.slice(0, lim),
+      };
+    },
+    getStats: () => {
+      const s = readStorage();
+      return {
+        fr: s.fr.length,
+        zh: s.zh.length,
+        en: s.en.length,
+        custom: s.custom.length,
+        total: s.fr.length + s.zh.length + s.en.length + s.custom.length,
+      };
+    },
+    clear: () => {
+      const empty = emptyStore();
+      writeStorage(empty);
+      return empty;
+    },
+  };
+})();
+
+/* Precision Line + Word Lip-Sync & Tail-Closure Alignment (Fixes gap stretching + locks 10ms onsets & releases) */
+J.refineTranscribedLinesPrecision = (audioAnalysis, rawLines, options = {}) => {
+  const input = Array.isArray(rawLines) ? rawLines : [];
+  const totalDur = Math.max(
+    0.5,
+    Number(options.totalDur) || (audioAnalysis && audioAnalysis.duration) || (audioAnalysis && audioAnalysis.buffer && audioAnalysis.buffer.duration) || 600
+  );
+  const lang = options.lang || 'auto';
+  const detectedLang = options.detectedLang || lang;
+  const usedModels = options.usedModels || null;
+
+  let workingLines = input.slice();
+  const needsAcousticLineSnap = usedModels && usedModels.forcedAlignment === 'client_10ms_vocal_onset_aligner';
+  if (needsAcousticLineSnap && workingLines.length && J.alignLinesToVocals) {
+    const parsedPseudo = workingLines.map(l => ({ text: l.text, interlude: Boolean(l.isInstrumentalSection) }));
+    const snappedTimes = J.alignLinesToVocals(audioAnalysis, parsedPseudo);
+    workingLines = workingLines.map((l, idx) => {
+      if (l.isInstrumentalSection) return l;
+      const ns = snappedTimes[idx] != null ? snappedTimes[idx] : Number(l.start) || 0;
+      const naturalSpan = Math.max(0.5, (Number(l.end) || (ns + 2.8)) - (Number(l.start) || ns));
+      const naturalEnd = Math.min(totalDur, ns + Math.max(0.4, naturalSpan + 0.12));
+      const ne = (idx < workingLines.length - 1 && snappedTimes[idx + 1] != null)
+        ? Math.max(ns + 0.35, Math.min(naturalEnd, snappedTimes[idx + 1] - 0.04))
+        : naturalEnd;
+      return Object.assign({}, l, { start: +ns.toFixed(3), end: +ne.toFixed(3) });
+    });
+  }
+
+  let prevWordEnd = 0;
+  const refined = workingLines.map((l, idx) => {
+    const lineLang = (l && l.language) || detectedLang || lang;
+    const lineSpk = (l && l.speaker) || 'Lead';
+    if (l && (l.isInstrumentalSection || l.vocalType === 'instrumental')) {
+      const ls = Math.max(prevWordEnd, Number(l.start) || 0);
+      const le = Math.max(ls + 0.5, Math.min(totalDur, Number(l.end) || (ls + 2.0)));
+      prevWordEnd = le;
+      return Object.assign({}, l, { start: +ls.toFixed(3), end: +le.toFixed(3), speaker: 'Instrumental', words: [] });
+    }
+
+    const nextL = workingLines[idx + 1];
+    const rawLs = Math.max(0, Number(l && l.start) || 0);
+    const rawEnd = Math.max(rawLs + 0.32, Number(l && l.end) || (rawLs + 2.8));
+    // Never stretch line end across long instrumental pauses just because nextL starts far later
+    const naturalEndCap = Math.min(totalDur, Math.max(rawEnd + 0.16, rawLs + 0.35));
+    const hasTightNext = nextL && Number(nextL.start) > rawLs + 0.25;
+    const maxEndBound = hasTightNext
+      ? Math.max(rawLs + 0.24, Math.min(totalDur, Number(nextL.start) - 0.012, naturalEndCap))
+      : naturalEndCap;
+
+    const minBound = prevWordEnd > 0 ? prevWordEnd + 0.012 : 0;
+    let ls = Math.max(minBound, rawLs);
+    if (J.estimateVocalAttackNear && audioAnalysis && audioAnalysis.wordAttack100) {
+      const upperProbe = Math.min(maxEndBound - 0.18, rawLs + 0.11);
+      if (upperProbe > minBound) {
+        const atk = J.estimateVocalAttackNear(audioAnalysis, rawLs, 0.13, minBound, upperProbe);
+        if (atk && atk.found && atk.strength >= 0.04 && Math.abs(atk.driftMs) <= 130) {
+          ls = Math.max(minBound, Math.min(upperProbe, atk.attackTime));
+        }
+      }
+    }
+
+    let le = Math.max(ls + 0.18, Math.min(maxEndBound, rawEnd));
+    if (J.alignVocalTailEnd && audioAnalysis && audioAnalysis.vocalEnv100) {
+      const snappedEnd = J.alignVocalTailEnd(audioAnalysis, rawEnd, ls + 0.10, maxEndBound);
+      if (Number.isFinite(snappedEnd) && snappedEnd >= ls + 0.14) {
+        le = Math.min(maxEndBound, snappedEnd);
+      }
+    }
+
+    const pass1 = (Array.isArray(l && l.words) && l.words.length && J.refineWordTimingsAcoustic)
+      ? J.refineWordTimingsAcoustic(audioAnalysis, l.words, ls, le, lineLang, lineSpk)
+      : (J.alignWordsAcoustic ? J.alignWordsAcoustic(audioAnalysis, (l && l.text) || '', ls, le, lineLang, lineSpk, (l && l.recognitionConfidence) ?? 0.9) : (l && l.words) || []);
+    const words = J.optimizeLineVocalCoordination
+      ? J.optimizeLineVocalCoordination(audioAnalysis, pass1, ls, le, lineLang, lineSpk)
+      : pass1;
+
+    if (words.length && J.alignVocalTailEnd && audioAnalysis && audioAnalysis.vocalEnv100) {
+      const lastW = words[words.length - 1];
+      if (lastW && !lastW.validated && Number(lastW.end) > Number(lastW.start) + 0.08) {
+        const trimmedEnd = J.alignVocalTailEnd(audioAnalysis, lastW.end, Number(lastW.start) + 0.05, Math.min(maxEndBound, Number(lastW.end) + 0.06));
+        if (Number.isFinite(trimmedEnd) && trimmedEnd >= Number(lastW.start) + 0.05 && trimmedEnd < Number(lastW.end) - 0.015) {
+          lastW.end = +trimmedEnd.toFixed(3);
+          if (J.buildCharTimings) {
+            lastW.chars = J.buildCharTimings(lastW.text, lastW.start, lastW.end, audioAnalysis);
+          }
+        }
+      }
+    }
+
+    const exactStart = words.length ? +Number(words[0].start).toFixed(3) : +ls.toFixed(3);
+    const exactEnd = words.length ? +Math.max(exactStart + 0.16, Number(words[words.length - 1].end)).toFixed(3) : +le.toFixed(3);
+    prevWordEnd = exactEnd;
+    return Object.assign({}, l, { start: exactStart, end: exactEnd, words });
+  });
+
+  // Measure acoustic mouth-to-onset sync drift across aligned tokens
+  let measuredWords = 0;
+  let tightSyncCount = 0;
+  let absDriftSum = 0;
+  let maxDriftMs = 0;
+  if (J.estimateVocalAttackNear && audioAnalysis && audioAnalysis.wordAttack100) {
+    for (const ln of refined) {
+      if (!ln || ln.isInstrumentalSection || !Array.isArray(ln.words)) continue;
+      for (let wi = 0; wi < ln.words.length; wi++) {
+        const w = ln.words[wi];
+        if (!w || !Number.isFinite(Number(w.start))) continue;
+        const minB = wi > 0 ? Math.max(ln.start, Number(ln.words[wi - 1].start) + 0.02) : Math.max(0, Number(w.start) - 0.14);
+        const maxB = Math.min(totalDur, (Number(w.end) || (Number(w.start) + 0.2)) + 0.08);
+        const atk = J.estimateVocalAttackNear(audioAnalysis, Number(w.start), 0.14, minB, maxB);
+        if (atk && atk.found) {
+          const absMs = Math.abs(atk.driftMs);
+          measuredWords++;
+          absDriftSum += absMs;
+          if (absMs <= 45) tightSyncCount++;
+          if (absMs > maxDriftMs) maxDriftMs = absMs;
+        }
+      }
+    }
+  }
+
+  const avgDriftMs = measuredWords ? Math.round(absDriftSum / measuredWords) : 0;
+  const tightSyncPct = measuredWords ? Math.round((tightSyncCount / measuredWords) * 100) : 0;
+  const grade = !measuredWords
+    ? 'estimated'
+    : (avgDriftMs <= 35 && tightSyncPct >= 80) ? 'studio_locked' : (avgDriftMs <= 65 ? 'tight' : 'estimated');
+
+  return {
+    lines: refined,
+    lipSyncStats: {
+      measuredWords,
+      tightSyncCount,
+      tightSyncPct,
+      avgDriftMs,
+      maxDriftMs,
+      grade,
+    },
+  };
+};
+
 /* CORE FUNCTION 05 — Complete 7-Stage Audio Analysis, Vocal Separation, Streaming Singing Transcription,
    Forced Alignment, Refinement, Validation & Synchronized Subtitle Generation Pipeline */
 J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPartialResult = null, opts = {}) => {
@@ -2803,9 +3460,11 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
   const allVocalSegs = Array.isArray(audioAnalysis.vocalSegments)
     ? audioAnalysis.vocalSegments.map(s => ({ start: +Number(s.start || 0).toFixed(3), end: +Number(s.end || 0).toFixed(3) }))
     : [];
+  const activeGlossary = (opts && opts.learnedGlossary)
+    || (J.aiVocabLearner && typeof J.aiVocabLearner.getGlossary === 'function' ? J.aiVocabLearner.getGlossary(14) : null);
 
   reportStage(1, 'preprocessing');
-  const buildPayload = async (chunkStart, chunkDur, sampleRate, withSeparated) => {
+  const buildPayload = async (chunkStart, chunkDur, sampleRate, withSeparated, extra = {}) => {
     const wavBlob = J.audioMonoWavWindow(audioAnalysis.buffer, chunkStart, chunkDur, sampleRate);
     const base64Audio = await blobToBase64(wavBlob);
     let separatedVocalBase64 = '';
@@ -2816,7 +3475,7 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
     }
     const chunkEnd = chunkStart + chunkDur;
     const windowSegs = allVocalSegs.filter(s => s.end > chunkStart && s.start < chunkEnd);
-    return JSON.stringify({
+    const payload = {
       audioBase64: base64Audio,
       separatedVocalBase64,
       lang,
@@ -2828,7 +3487,12 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
       preprocessingSummary: prep,
       qualityConditions: prep.qualityConditions || audioAnalysis.qualityConditions || {},
       vocalSegments: windowSegs.slice(0, 48),
-    });
+    };
+    if (activeGlossary) payload.learnedGlossary = activeGlossary;
+    if (Array.isArray(extra.previousLinesTail) && extra.previousLinesTail.length) {
+      payload.previousLinesTail = extra.previousLinesTail.slice(-3);
+    }
+    return JSON.stringify(payload);
   };
 
   const readSseStream = async (resp) => {
@@ -2904,12 +3568,12 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
     };
   };
 
-  const transcribeWindow = async (chunkStart, chunkDur) => {
+  const transcribeWindow = async (chunkStart, chunkDur, extra = {}) => {
     if (externalSignal && externalSignal.aborted) return { success: false, aborted: true, reason: 'aborted' };
     const qCond = prep.qualityConditions || audioAnalysis.qualityConditions || {};
     const useSep = Boolean(prep.shouldSeparate || qCond.isNoisy || qCond.isReverberated);
-    let sr = chunkDur > 140 ? 12000 : 16000;
-    let bodyJson = await buildPayload(chunkStart, chunkDur, sr, useSep);
+    const sr = Number(extra.sampleRateOverride) || (chunkDur > 140 ? 12000 : 16000);
+    let bodyJson = await buildPayload(chunkStart, chunkDur, sr, useSep, extra);
     reportStage(3, 'transcription');
     const sseGate = makeTimeoutSignal(95000);
     try {
@@ -2920,7 +3584,7 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
         signal: sseGate.signal,
       });
       if (resp.status === 413) {
-        bodyJson = await buildPayload(chunkStart, chunkDur, 8000, false);
+        bodyJson = await buildPayload(chunkStart, chunkDur, 8000, false, extra);
         resp = await fetch('/api/transcribe-lyrics/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2942,7 +3606,6 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
     }
 
     if (externalSignal && externalSignal.aborted) return { success: false, aborted: true, reason: 'aborted' };
-    // Fallback cleanly to standard JSON endpoint if SSE stream fails
     const fbGate = makeTimeoutSignal(90000);
     try {
       let respFallback = await fetch('/api/transcribe-lyrics', {
@@ -2952,7 +3615,7 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
         signal: fbGate.signal,
       });
       if (respFallback.status === 413) {
-        bodyJson = await buildPayload(chunkStart, chunkDur, 8000, false);
+        bodyJson = await buildPayload(chunkStart, chunkDur, 8000, false, extra);
         respFallback = await fetch('/api/transcribe-lyrics', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2976,57 +3639,27 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
 
   const refineAndValidate = (rawLines, detectedLang, serverValidation, usedModels) => {
     reportStage(5, 'refinement');
-    const needsAcousticLineSnap = usedModels && usedModels.forcedAlignment === 'client_10ms_vocal_onset_aligner';
-    let workingLines = rawLines;
-    if (needsAcousticLineSnap && workingLines.length) {
-      const parsedPseudo = workingLines.map(l => ({ text: l.text, interlude: Boolean(l.isInstrumentalSection) }));
-      const snappedTimes = J.alignLinesToVocals(audioAnalysis, parsedPseudo);
-      workingLines = workingLines.map((l, idx) => {
-        if (l.isInstrumentalSection) return l;
-        const ns = snappedTimes[idx] != null ? snappedTimes[idx] : l.start;
-        const ne = (idx < workingLines.length - 1 && snappedTimes[idx + 1] != null)
-          ? Math.max(ns + 0.35, snappedTimes[idx + 1] - 0.05)
-          : Math.max(ns + 0.5, Math.min(totalDur, l.end || ns + 3.0));
-        return Object.assign({}, l, { start: +ns.toFixed(3), end: +ne.toFixed(3) });
-      });
-    }
-    let prevWordEnd = 0;
-    const refined = workingLines.map((l, idx) => {
-      const lineLang = l.language || detectedLang || lang;
-      const lineSpk = l.speaker || 'Lead';
-      if (l.isInstrumentalSection || l.vocalType === 'instrumental') {
-        const ls = Math.max(prevWordEnd, Number(l.start) || 0);
-        const le = Math.max(ls + 0.5, Number(l.end) || (ls + 2.0));
-        prevWordEnd = le;
-        return Object.assign({}, l, { start: +ls.toFixed(3), end: +le.toFixed(3), speaker: 'Instrumental', words: [] });
-      }
-      const nextL = workingLines[idx + 1];
-      const maxEndBound = (nextL && Number(nextL.start) > (Number(l.start) || 0) + 0.25)
-        ? Math.min(totalDur || 600, Number(nextL.start) - 0.012)
-        : Math.min(totalDur || 600, Math.max((Number(l.end) || (Number(l.start) || 0) + 2.8), (Number(l.start) || 0) + 0.35));
-      const ls = Math.max(prevWordEnd > 0 ? prevWordEnd + 0.012 : 0, Number(l.start) || 0);
-      const le = Math.max(ls + 0.16, maxEndBound);
-      const pass1 = (Array.isArray(l.words) && l.words.length)
-        ? J.refineWordTimingsAcoustic(audioAnalysis, l.words, ls, le, lineLang, lineSpk)
-        : J.alignWordsAcoustic(audioAnalysis, l.text, ls, le, lineLang, lineSpk, l.recognitionConfidence ?? 0.9);
-      const words = J.optimizeLineVocalCoordination
-        ? J.optimizeLineVocalCoordination(audioAnalysis, pass1, ls, le, lineLang, lineSpk)
-        : pass1;
-      const exactStart = words.length ? words[0].start : +ls.toFixed(3);
-      const exactEnd = words.length ? Math.max(exactStart + 0.16, words[words.length - 1].end) : +le.toFixed(3);
-      prevWordEnd = exactEnd;
-      return Object.assign({}, l, { start: exactStart, end: exactEnd, words });
+    const precisionOut = J.refineTranscribedLinesPrecision(audioAnalysis, rawLines, {
+      totalDur,
+      detectedLang,
+      lang,
+      usedModels,
     });
     reportStage(6, 'validation');
-    const validated = J.validateKaraokeAlignment(audioAnalysis, refined, serverValidation);
+    const validated = J.validateKaraokeAlignment(audioAnalysis, precisionOut.lines, serverValidation);
+    validated.validationSummary.lipSync = precisionOut.lipSyncStats;
     reportStage(7, 'subtitles');
+    const lip = precisionOut.lipSyncStats;
+    const syncDetail = lip && lip.measuredWords > 0
+      ? `onset+VAD+10ms · ±${lip.avgDriftMs}ms (${lip.tightSyncPct}%)`
+      : 'onset+VAD+phoneme_10ms';
     const pipelineReport = {
       stages: [
         { id: 1, key: 'preprocessing', status: 'done', detail: `${prep.sampleRate || audioAnalysis.sampleRate}Hz · ${totalDur.toFixed(1)}s · ${prep.silenceCount ?? 0} silences` },
         { id: 2, key: 'separation', status: 'done', detail: usedModels && usedModels.separation ? usedModels.separation : (prep.shouldSeparate ? 'mid_side_formant' : 'direct_vocal') },
         { id: 3, key: 'transcription', status: 'done', detail: (usedModels && usedModels.transcription) || 'gemini-3.5-transcribe' },
         { id: 4, key: 'forced_alignment', status: 'done', detail: (usedModels && usedModels.forcedAlignment) || 'gemini-4-hydrogen' },
-        { id: 5, key: 'refinement', status: 'done', detail: 'onset+VAD+phoneme_10ms' },
+        { id: 5, key: 'refinement', status: 'done', detail: syncDetail },
         { id: 6, key: 'validation', status: 'done', detail: `${validated.validationSummary.uncertainWords} uncertain · ${validated.validationSummary.missingWords} gaps · ${validated.validationSummary.overlappingWords} overlap` },
         { id: 7, key: 'subtitles', status: 'done', detail: `${validated.lines.length} lines · ${validated.validationSummary.totalWords} tokens` },
       ],
@@ -3099,20 +3732,58 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
     .toLowerCase()
     .replace(/[.,!?;:"'’`~()\[\]{}«»「」『』、。，！？：；·\-\s]+/g, '');
 
+  const chunkSim = (a, b) => {
+    const ka = normChunkCmp(a);
+    const kb = normChunkCmp(b);
+    if (!ka || !kb) return 0;
+    if (ka === kb) return 1;
+    if (ka.length >= 6 && kb.length >= 6 && (ka.includes(kb) || kb.includes(ka))) {
+      return Math.min(ka.length, kb.length) / Math.max(ka.length, kb.length);
+    }
+    const bigrams = (s) => {
+      const m = new Map();
+      for (let i = 0; i < s.length - 1; i++) {
+        const bg = s.slice(i, i + 2);
+        m.set(bg, (m.get(bg) || 0) + 1);
+      }
+      return m;
+    };
+    if (ka.length < 2 || kb.length < 2) return 0;
+    const ma = bigrams(ka);
+    const mb = bigrams(kb);
+    let hits = 0;
+    ma.forEach((c, bg) => { if (mb.has(bg)) hits += Math.min(c, mb.get(bg)); });
+    return (2 * hits) / ((ka.length - 1) + (kb.length - 1));
+  };
+
   for (let t0 = 0; t0 < totalDur - 0.5; t0 += step) {
     chunkIndex++;
     const dur = Math.min(winDur, totalDur - t0);
-    const chunkData = await transcribeWindow(t0, dur);
-    if (!chunkData) continue;
-    if (chunkData.aborted || chunkData.reason === 'aborted') {
+    const prevTail = mergedLines
+      .filter(l => l && !l.isInstrumentalSection && l.text)
+      .slice(-3)
+      .map(l => String(l.text).trim())
+      .filter(Boolean);
+    let chunkData = await transcribeWindow(t0, dur, { previousLinesTail: prevTail });
+    if (chunkData && (chunkData.aborted || chunkData.reason === 'aborted')) {
       return { success: false, aborted: true, reason: 'aborted', lines: [] };
     }
-    if (chunkData.requiresBilling || chunkData.reason === 'billing_required') {
+    if (chunkData && (chunkData.requiresBilling || chunkData.reason === 'billing_required')) {
       return { success: false, billingRequired: true, reason: 'billing_required', errorMessage: chunkData.message || '', lines: [] };
     }
-    if (chunkData.reason === 'ai_not_configured') {
+    if (chunkData && chunkData.reason === 'ai_not_configured') {
       return { success: false, notConfigured: true, reason: 'ai_not_configured', errorMessage: chunkData.message || '', lines: [] };
     }
+    // Single smart transient recovery retry at 12kHz so no verse drops silently mid-song
+    if (!chunkData || !chunkData.success) {
+      const retryData = await transcribeWindow(t0, dur, { previousLinesTail: prevTail, sampleRateOverride: 12000 });
+      if (retryData && (retryData.aborted || retryData.reason === 'aborted')) {
+        return { success: false, aborted: true, reason: 'aborted', lines: [] };
+      }
+      if (retryData && retryData.success) chunkData = retryData;
+      else if (retryData) chunkData = retryData;
+    }
+    if (!chunkData) continue;
     if (!chunkData.success) {
       lastError = chunkData;
       continue;
@@ -3150,9 +3821,9 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
         }
         const lnKey = normChunkCmp(ln.text);
         let duplicateIdx = -1;
-        for (let k = mergedLines.length - 1; k >= Math.max(0, mergedLines.length - 2); k--) {
+        for (let k = mergedLines.length - 1; k >= Math.max(0, mergedLines.length - 3); k--) {
           const prevCand = mergedLines[k];
-          if (lnKey && ln.start < prevCand.end + 1.2 && normChunkCmp(prevCand.text) === lnKey) {
+          if (lnKey && ln.start < prevCand.end + 1.4 && chunkSim(prevCand.text, ln.text) >= 0.80) {
             duplicateIdx = k;
             break;
           }
@@ -3166,8 +3837,19 @@ J.aiTranscribeMusic = async (audioAnalysis, lang = 'auto', onStage = null, onPar
         }
         const prev = mergedLines[mergedLines.length - 1];
         if (prev && ln.start < prev.end) {
-          ln.start = +Math.max(prev.end + 0.02, ln.start).toFixed(3);
-          if (ln.end <= ln.start) ln.end = +(ln.start + 0.25).toFixed(3);
+          // Trim previous line's trailing end instead of pushing new line's vocal onset late
+          if (ln.start - prev.start >= 0.16) {
+            prev.end = +Math.max(prev.start + 0.14, ln.start - 0.015).toFixed(3);
+            if (Array.isArray(prev.words) && prev.words.length) {
+              const lastPrevW = prev.words[prev.words.length - 1];
+              if (lastPrevW && lastPrevW.end > prev.end) {
+                lastPrevW.end = +Math.max(lastPrevW.start + 0.03, prev.end).toFixed(3);
+              }
+            }
+          } else {
+            ln.start = +Math.max(prev.end + 0.015, ln.start).toFixed(3);
+            if (ln.end <= ln.start) ln.end = +(ln.start + 0.25).toFixed(3);
+          }
         }
         mergedLines.push(ln);
       }

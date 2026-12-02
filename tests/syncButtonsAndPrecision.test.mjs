@@ -295,4 +295,227 @@ test('AI transcription studio markup and client pipeline integrate #btnAiLangTag
   assert.match(audioJs, /postProcessing:\s*\{/);
 });
 
+test('Tap Studio 6-step workflow and best-moment convergence engine find vocal+beat peaks and localize editions', () => {
+  const J = loadAudioModule();
+  const fineRate = 100;
+  const total = 800;
+  const vocalEnv100 = new Float32Array(total);
+  const wordAttack100 = new Float32Array(total);
+  const voicing100 = new Float32Array(total);
+
+  // Peak 1 (vocal only, off-beat at 1.72s) vs Peak 2 (strong vocal attack converging with beat at 2.50s)
+  for (let i = 172; i < 210; i++) { vocalEnv100[i] = 0.45; voicing100[i] = 0.65; }
+  wordAttack100[172] = 0.45;
+  for (let i = 250; i < 360; i++) { vocalEnv100[i] = 0.88; voicing100[i] = 0.92; }
+  wordAttack100[250] = 0.92;
+
+  const beats = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0];
+  const analysis = {
+    duration: 8.0,
+    fineRate,
+    vocalEnv100,
+    wordAttack100,
+    voicing100,
+    beats,
+  };
+
+  const found = J.findOptimalSyncMoments(analysis, beats, { start: 2.1, end: 4.0 }, {
+    minBound: 1.4,
+    maxBound: 3.4,
+    limit: 3,
+  });
+  assert.ok(found.best, 'Must return a best convergence moment');
+  assert.ok(Math.abs(found.best.time - 2.5) <= 0.04, `Best moment should lock near 2.50s beat+vocal fusion, got ${found.best.time}`);
+  assert.equal(found.best.kind, 'fusion');
+  assert.equal(found.best.converged, true);
+  assert.ok(found.best.score >= 80);
+  assert.ok(Number.isFinite(found.best.vocalAttackPct) && found.best.vocalAttackPct >= 70);
+  assert.ok(Number.isFinite(found.best.beatMatchPct) && found.best.beatMatchPct >= 70);
+  assert.ok(Number.isFinite(found.best.sustainPct) && found.best.sustainPct >= 50);
+
+  const upcoming = J.getNextOptimalMoment(analysis, beats, 2.15, null, 2.0);
+  assert.ok(upcoming.next, 'Must report upcoming convergence window');
+  assert.ok(Math.abs(upcoming.next.time - 2.5) <= 0.05);
+
+  const audit = J.evaluateSongCoordination(analysis, beats, [
+    { text: 'Première phrase', start: 2.5, end: 3.6, interlude: false, wordsTimed: [{ text: 'Première', start: 2.5, end: 3.0, validated: true }, { text: 'phrase', start: 3.05, end: 3.55, validated: true }] },
+    { text: 'Deuxième phrase', start: 5.5, end: 6.4, interlude: false, wordsTimed: [{ text: 'Deuxième', start: 5.5, end: 5.9, validated: false }] },
+  ]);
+  assert.equal(audit.totalLines, 2);
+  assert.ok(audit.avgScore >= 50 && audit.avgScore <= 100);
+  assert.equal(audit.weakestLineIdx, 1);
+  assert.ok(Number.isFinite(audit.weakestScore) && audit.weakestScore <= audit.avgScore);
+
+  const anchored = J.autoAnchorAllLinesOptimal(
+    analysis,
+    beats,
+    [
+      { text: 'Début chant', start: 2.38, end: 3.5, interlude: false },
+      { text: 'Instrumental', start: 3.8, end: 4.2, interlude: true },
+      { text: 'Suite chant', start: 5.2, end: 6.3, interlude: false },
+    ],
+    {},
+    true,
+  );
+  assert.equal(anchored.anchoredCount, 2);
+  assert.ok(Math.abs(anchored.lineTimes[0] - 2.5) <= 0.08, `Expected line 0 to snap near 2.50s, got ${anchored.lineTimes[0]}`);
+  assert.ok(anchored.lineTimes[2] > anchored.lineTimes[0], 'Auto-anchored lines must remain strictly monotonic');
+  assert.ok(anchored.avgScore >= 50);
+
+  const indexHtml = readText('index.html');
+  const enHtml = readText('en/index.html');
+  assert.match(indexHtml, /id="btnTapStepTag"[^>]*>6 ÉTAPES</);
+  assert.match(enHtml, /id="btnTapStepTag"[^>]*>6 STEPS</);
+  for (const step of [1, 2, 3, 4, 5, 6]) {
+    assert.match(indexHtml, new RegExp(`data-tap-step="${step}"`));
+    assert.match(indexHtml, new RegExp(`data-tap-pane="${step}"`));
+    assert.match(indexHtml, new RegExp(`data-step-chrono="${step}"`));
+  }
+  assert.match(indexHtml, /id="tapChronoBar"/);
+  assert.match(indexHtml, /id="tapStepProgressFill"/);
+  assert.match(indexHtml, /id="tapDurationTotal"/);
+  assert.match(indexHtml, /id="tapStep1Bpm"/);
+  assert.match(indexHtml, /id="tapMomentBreakdown"/);
+  assert.match(indexHtml, /id="tapAutoAnchorAll"/);
+  assert.match(indexHtml, /id="tapPresetMusic"/);
+  assert.match(indexHtml, /id="tapCalibLatencyBtn"/);
+  assert.match(indexHtml, /id="tapShiftEarly50"/);
+  assert.match(indexHtml, /id="tapShiftLate10"/);
+  assert.match(indexHtml, /id="tapSnapTailBtn"/);
+  assert.match(indexHtml, /id="tapAuditChronoVal"/);
+  assert.match(indexHtml, /id="tapResetSessionBtn"/);
+  assert.match(indexHtml, /<option value="mix">/);
+  assert.match(indexHtml, /id="tapApplyBestMoment"/);
+  assert.match(indexHtml, /id="tapPhraseBestMoment"/);
+  assert.match(indexHtml, /id="tapOptimizeAllBtn"/);
+});
+
+test('Tri-lingual adaptive learner, differential alignment, PCM onset/closure snap, and instrumental-gap non-stretching work end-to-end', async () => {
+  const { postProcessTranscribedLines } = await import('../server/services/aiTranscriptionPostProcessor.ts');
+  const { snapWordBoundariesToPcm16k } = await import('../server/services/whisperEngine.ts');
+
+  // 1) Differential word timestamp preservation when "j ai" collapses to "J'ai" + glossary & chorus harmonization
+  const processed = postProcessTranscribedLines({
+    lines: [
+      {
+        start: 1.0,
+        end: 3.4,
+        text: "j ai chanté sous l etoile d or",
+        recognitionConfidence: 0.91,
+        words: [
+          { text: 'j', start: 1.0, end: 1.18, recognitionConfidence: 0.9 },
+          { text: 'ai', start: 1.18, end: 1.4, recognitionConfidence: 0.9 },
+          { text: 'chanté', start: 1.42, end: 2.05, recognitionConfidence: 0.94 },
+          { text: 'sous', start: 2.06, end: 2.38, recognitionConfidence: 0.93 },
+          { text: 'l', start: 2.4, end: 2.52, recognitionConfidence: 0.9 },
+          { text: 'etoile', start: 2.52, end: 3.02, recognitionConfidence: 0.89 },
+          { text: 'd', start: 3.04, end: 3.16, recognitionConfidence: 0.9 },
+          { text: 'or', start: 3.16, end: 3.4, recognitionConfidence: 0.92 },
+        ],
+      },
+      {
+        start: 10.0,
+        end: 12.4,
+        text: "J'ai chanté sous l'Étoile d'Or",
+        recognitionConfidence: 0.95,
+      },
+    ],
+    learnedGlossary: { fr: ["l'Étoile d'Or"], zh: ['星光大道'], en: ['Moonlight'] },
+  });
+  assert.equal(processed.lines.length, 2);
+  const firstLine = processed.lines[0];
+  assert.equal(firstLine.isRepeatedChorus, true);
+  assert.match(firstLine.text, /^J'ai chanté sous l'Étoile d'Or$/);
+  const wordChante = firstLine.words.find((w) => w.text.toLowerCase() === 'chanté');
+  assert.ok(wordChante, 'Exact untouched token chanté must be present');
+  assert.equal(wordChante.start, 1.42, 'Differential merge must preserve untouched acoustic start timestamp');
+  assert.equal(wordChante.end, 2.05, 'Differential merge must preserve untouched acoustic end timestamp');
+  assert.equal(firstLine.words[0].start, 1.0);
+  assert.equal(firstLine.words[0].end, 1.4, 'Span of "j" + "ai" merged cleanly into "J\'ai"');
+
+  // 2) Whisper 16kHz PCM onset & trailing mouth-closure trimming
+  const sr = 16000;
+  const pcm = new Float32Array(sr * 2);
+  for (let i = Math.floor(0.5 * sr); i < Math.floor(0.85 * sr); i++) {
+    pcm[i] = 0.25 * Math.sin((2 * Math.PI * 220 * i) / sr);
+  }
+  const snapped = snapWordBoundariesToPcm16k(
+    [{ text: 'Lumière', start: 0.56, end: 1.25 }],
+    pcm,
+    2.0,
+    sr
+  );
+  assert.ok(Math.abs(snapped[0].start - 0.5) <= 0.03, `Expected snapped onset near 0.50s, got ${snapped[0].start}`);
+  assert.ok(snapped[0].end <= 0.92, `Expected trailing silent hang trimmed near 0.85s, got ${snapped[0].end}`);
+  assert.ok(snapped[0].alignConf >= 0.82);
+
+  // 3) Client precision refiner must NOT stretch line end across long instrumental breaks
+  const J = loadAudioModule();
+  const fineRate = 100;
+  const nFrames = 1400;
+  const vocalEnv100 = new Float32Array(nFrames);
+  const wordAttack100 = new Float32Array(nFrames);
+  const voicing100 = new Float32Array(nFrames);
+  for (let f = 100; f <= 315; f++) { vocalEnv100[f] = 0.8; voicing100[f] = 0.9; }
+  wordAttack100[100] = 0.85;
+  for (let f = 950; f <= 1120; f++) { vocalEnv100[f] = 0.78; voicing100[f] = 0.88; }
+  wordAttack100[950] = 0.82;
+
+  const precisionRes = J.refineTranscribedLinesPrecision(
+    {
+      duration: 14.0,
+      fineRate,
+      vocalEnv100,
+      wordAttack100,
+      voicing100,
+    },
+    [
+      {
+        start: 1.04,
+        end: 3.15,
+        text: 'Première phrase',
+        language: 'fr',
+        words: [
+          { text: 'Première', start: 1.04, end: 2.0 },
+          { text: 'phrase', start: 2.02, end: 3.15 },
+        ],
+      },
+      {
+        start: 9.52,
+        end: 11.2,
+        text: 'Deuxième phrase',
+        language: 'fr',
+        words: [
+          { text: 'Deuxième', start: 9.52, end: 10.35 },
+          { text: 'phrase', start: 10.36, end: 11.2 },
+        ],
+      },
+    ],
+    { totalDur: 14.0, lang: 'fr' }
+  );
+  assert.equal(precisionRes.lines.length, 2);
+  assert.ok(
+    precisionRes.lines[0].end <= 3.4,
+    `Line 0 must not stretch across 6.3s instrumental gap; got end=${precisionRes.lines[0].end}`
+  );
+  assert.ok(precisionRes.lipSyncStats && typeof precisionRes.lipSyncStats.avgDriftMs === 'number');
+
+  // 4) Tri-lingual J.aiVocabLearner works in-memory and exports bounded glossary
+  J.aiVocabLearner.clear();
+  const learnedCount = J.aiVocabLearner.learnFromEdits(
+    'Je veux voir les etoiles et starlight',
+    "Je veux voir les Étoiles d'Or et Moonlight 星光大道",
+    'multi'
+  );
+  assert.ok(learnedCount >= 2);
+  const glossary = J.aiVocabLearner.getGlossary(10);
+  assert.ok(glossary.zh.includes('星光大道'));
+  assert.ok(glossary.fr.some((t) => /Étoiles/i.test(t)));
+
+  // 5) Server pipeline includes ThinkingLevel.LOW optimization and learnedGlossary forwarding
+  const serverSrc = readText('server.ts');
+  assert.match(serverSrc, /ThinkingLevel\.LOW/);
+  assert.match(serverSrc, /learnedGlossary/);
+  assert.match(serverSrc, /previousLinesTail/);
+});
 

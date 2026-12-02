@@ -15,7 +15,7 @@ BODY = {
     'aria-label="音声・歌詞同期ツール"': 'aria-label="AI 識詞與人聲同步工具"',
     'title="AI听音识词：自动分析歌曲音频，多语言（中文、法文、英文等）识别人声歌词并即时同步到视频"': 'title="AI聽音識詞：自動分析歌曲音訊，多語言（中文、法文、英文等）識別歌聲歌詞並即時同步到MV視頻"',
     '<span id="btnAiTranscribeLbl" class="ai-btn-lbl">AI 识词与同步</span>': '<span id="btnAiTranscribeLbl" class="ai-btn-lbl">AI 識詞與同步</span>',
-    'FR · 中文 (简/繁) · EN · Mix · Isolation vocale &amp; alignement 10 ms': 'FR · 簡/繁中文 · EN · 雙語混唱 · 人聲分離與 10 ms 精準對齊',
+    'FR · 中文 (简/繁) · EN · Mix · Calage voix/bouche 10 ms': 'FR · 簡/繁中文 · EN · 雙語混唱 · 10 ms 唇音精準對齊',
     'aria-label="Annuler l\'analyse IA"': 'aria-label="取消 AI 識詞"',
     'title="根据歌声人声起始瞬间，自动精准同步各行歌词"': 'title="根據歌聲人聲起始瞬間，自動精準同步各行歌詞"',
     '<span id="btnVocalSyncLbl" class="ai-btn-lbl">人声同步</span>': '<span id="btnVocalSyncLbl" class="ai-btn-lbl">人聲同步</span>',

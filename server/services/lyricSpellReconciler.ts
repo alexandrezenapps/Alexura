@@ -81,6 +81,25 @@ const FR_UNAMBIGUOUS_FIXES: Record<string, string> = {
   dautres: "d'autres",
   quun: "qu'un",
   quune: "qu'une",
+  puisquil: "puisqu'il",
+  puisquon: "puisqu'on",
+  lorsquil: "lorsqu'il",
+  lorsquon: "lorsqu'on",
+  jusquici: "jusqu'ici",
+  dabord: "d'abord",
+  dailleurs: "d'ailleurs",
+  jaurais: "j'aurais",
+  javais: "j'avais",
+  jetais: "j'étais",
+  jsuis: "j'suis",
+  jpeux: "j'peux",
+  jveux: "j'veux",
+  taurais: "t'aurais",
+  tavais: "t'avais",
+  tetais: "t'étais",
+  letincelle: "l'étincelle",
+  leternite: "l'éternité",
+  levidence: "l'évidence",
   cetaient: "c'étaient",
   cetait: "c'était",
   taura: "t'aura",
@@ -460,6 +479,26 @@ export function analyzeAndFixOrthography(rawLines: string[], langHint = 'auto'):
 
     const isFr = looksFrenchLine(trimmed, detectedLanguage);
     const isEn = looksEnglishLine(trimmed, detectedLanguage);
+
+    if (isFr) {
+      const beforeElision = trimmed;
+      trimmed = trimmed
+        .replace(/\b(j)\s+(ai|avais|étais|etais|aurai|aurais|suis|en|y)\b/gi, (_, a, b) => `${a}'${b}`)
+        .replace(/\b(c)\s+(est|était|etait|étaient|etaient)\b/gi, (_, a, b) => `${a}'${b}`)
+        .replace(/\b(n)\s+(est|était|etait|ai|as|a|ont|en|y)\b/gi, (_, a, b) => `${a}'${b}`)
+        .replace(/\b(qu)\s+(il|ils|elle|elles|on|un|une|en|y|est)\b/gi, (_, a, b) => `${a}'${b}`)
+        .replace(/\b(d)\s+(un|une|or|ici|abord|ailleurs|amour|accord|autres)\b/gi, (_, a, b) => `${a}'${b}`)
+        .replace(/\b(l)\s+(amour|espoir|ombre|étoile|etoile|histoire|instant|univers|horizon|enfer|autre|étincelle|etincelle|éternité|eternite|évidence|evidence)\b/gi, (_, a, b) => `${a}'${b}`);
+      if (trimmed !== beforeElision) {
+        changes.push({
+          lineIdx,
+          wordIdx: 0,
+          original: beforeElision,
+          corrected: trimmed,
+          source: 'orthography',
+        });
+      }
+    }
 
     // Split preserving whitespace & punctuation tokens cleanly
     const parts = trimmed.split(/(\s+)/);

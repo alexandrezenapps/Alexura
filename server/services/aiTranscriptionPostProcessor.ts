@@ -124,6 +124,23 @@ function buildCharTimingsSimple(wordText: string, start: number, end: number) {
   });
 }
 
+export interface LearnedGlossaryHint {
+  fr?: string[];
+  zh?: string[];
+  en?: string[];
+  custom?: string[];
+}
+
+function normTokenKey(s: string): string {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/œ/g, 'oe')
+    .replace(/æ/g, 'ae')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/g, '');
+}
+
 function redistributeWordsForPolishedLine(
   polishedText: string,
   line: any,
@@ -132,7 +149,7 @@ function redistributeWordsForPolishedLine(
   const nextTokens = tokenizeMultilingualLine(polishedText);
   if (!nextTokens.length) return oldWords;
 
-  // Exact token-count match: preserve individual acoustic word start/end timings verbatim
+  // 1) Exact token-count match: preserve individual acoustic word start/end timings verbatim
   if (oldWords.length === nextTokens.length) {
     return oldWords.map((w: any, wi: number) => {
       const nextText = nextTokens[wi];
@@ -147,14 +164,11 @@ function redistributeWordsForPolishedLine(
     });
   }
 
-  // Token count changed (e.g. merged CJK spaces or split French contraction): preserve line envelope
   const ls = Number(line?.start) || (oldWords[0] ? Number(oldWords[0].start) : 0) || 0;
   const le = Math.max(
     ls + 0.12,
     Number(line?.end) || (oldWords.length ? Number(oldWords[oldWords.length - 1].end) : ls + 2.0),
   );
-  const weights = nextTokens.map(estimateMultilingualTokenWeight);
-  const totalWeight = weights.reduce((a, b) => a + b, 0) || nextTokens.length;
   const avgRec = oldWords.length
     ? +(oldWords.reduce((s: number, w: any) => s + (Number(w.recognitionConfidence) || 0.85), 0) / oldWords.length).toFixed(3)
     : (Number(line?.recognitionConfidence) || 0.85);
@@ -162,6 +176,143 @@ function redistributeWordsForPolishedLine(
     ? +(oldWords.reduce((s: number, w: any) => s + (Number(w.alignmentConfidence) || 0.82), 0) / oldWords.length).toFixed(3)
     : (Number(line?.alignmentConfidence) || 0.82);
 
+  // 2) Differential span alignment: preserve untouched acoustic word timestamps when contractions merge (e.g. ["j", "ai"] -> ["j'ai"]) or words split (["parceque"] -> ["parce", "que"])
+  if (oldWords.length > 0) {
+    const out: any[] = [];
+    let oi = 0;
+    let ni = 0;
+    let failedDiff = false;
+
+    while (ni < nextTokens.length && oi < oldWords.length) {
+      const nKey = normTokenKey(nextTokens[ni]);
+      const oKey = normTokenKey(oldWords[oi]?.text || '');
+
+      if (nKey && nKey === oKey) {
+        const w = oldWords[oi];
+        const ws = Number(w.start) || ls;
+        const we = Math.max(ws + 0.015, Number(w.end) || ws + 0.12);
+        out.push({
+          ...w,
+          text: nextTokens[ni],
+          chars: nextTokens[ni] === w.text && Array.isArray(w.chars) ? w.chars : buildCharTimingsSimple(nextTokens[ni], ws, we),
+        });
+        oi++;
+        ni++;
+        continue;
+      }
+
+      // Check 2-to-1 or 3-to-1 merge in oldWords -> nextTokens[ni] (e.g. "j" + "ai" -> "j'ai", "我" + "们" -> "我们")
+      let mergedCount = 0;
+      let accOld = '';
+      for (let k = oi; k < Math.min(oldWords.length, oi + 4); k++) {
+        accOld += normTokenKey(oldWords[k]?.text || '');
+        if (k > oi && nKey && accOld === nKey) {
+          mergedCount = k - oi + 1;
+          break;
+        }
+      }
+      if (mergedCount >= 2) {
+        const firstW = oldWords[oi];
+        const lastW = oldWords[oi + mergedCount - 1];
+        const ws = +(Number(firstW.start) || ls).toFixed(3);
+        const we = +Math.max(ws + 0.02, Number(lastW.end) || ws + 0.14).toFixed(3);
+        const slice = oldWords.slice(oi, oi + mergedCount);
+        const rec = +(slice.reduce((s: number, x: any) => s + (Number(x.recognitionConfidence) || avgRec), 0) / mergedCount).toFixed(3);
+        const alg = +(slice.reduce((s: number, x: any) => s + (Number(x.alignmentConfidence) || avgAlign), 0) / mergedCount).toFixed(3);
+        out.push({
+          ...firstW,
+          text: nextTokens[ni],
+          start: ws,
+          end: we,
+          chars: buildCharTimingsSimple(nextTokens[ni], ws, we),
+          recognitionConfidence: rec,
+          alignmentConfidence: alg,
+        });
+        oi += mergedCount;
+        ni++;
+        continue;
+      }
+
+      // Check 1-to-N split from oldWords[oi] -> nextTokens[ni..ni+m] (e.g. "parceque" -> "parce" + "que", or multi-char Hanzi word)
+      let splitCount = 0;
+      let accNew = '';
+      for (let m = ni; m < Math.min(nextTokens.length, ni + 6); m++) {
+        accNew += normTokenKey(nextTokens[m]);
+        if (m > ni && oKey && accNew === oKey) {
+          splitCount = m - ni + 1;
+          break;
+        }
+      }
+      if (splitCount >= 2) {
+        const w = oldWords[oi];
+        const ws = Number(w.start) || ls;
+        const we = Math.max(ws + 0.03, Number(w.end) || ws + 0.25);
+        const subToks = nextTokens.slice(ni, ni + splitCount);
+        const subWeights = subToks.map(estimateMultilingualTokenWeight);
+        const sumW = subWeights.reduce((a, b) => a + b, 0) || splitCount;
+        let curT = ws;
+        subToks.forEach((tk, si) => {
+          const dur = (subWeights[si] / sumW) * (we - ws);
+          const sws = +curT.toFixed(3);
+          curT += dur;
+          const swe = si === subToks.length - 1 ? +we.toFixed(3) : +Math.max(sws + 0.015, curT).toFixed(3);
+          out.push({
+            ...w,
+            text: tk,
+            start: sws,
+            end: swe,
+            chars: buildCharTimingsSimple(tk, sws, swe),
+          });
+        });
+        oi++;
+        ni += splitCount;
+        continue;
+      }
+
+      // If oldWords only covered a prefix of nextTokens (e.g. ASR emitted partial Hanzi words), exit loop to span remaining tokens cleanly
+      failedDiff = true;
+      break;
+    }
+
+    if (!failedDiff && oi === oldWords.length && ni === nextTokens.length && out.length === nextTokens.length) {
+      return out;
+    }
+
+    // Preserve any matched prefix tokens (e.g. first character "我" in test fixture) and distribute residual tokens in [tailStart..le]
+    if (out.length > 0 && ni < nextTokens.length && oi === oldWords.length) {
+      const lastAlignedEnd = Number(out[out.length - 1].end) || ls;
+      const tailTokens = nextTokens.slice(ni);
+      const tailStart = Math.max(ls, Math.min(le - 0.04 * tailTokens.length, lastAlignedEnd));
+      const tWeights = tailTokens.map(estimateMultilingualTokenWeight);
+      const tSum = tWeights.reduce((a, b) => a + b, 0) || tailTokens.length;
+      let curT = tailStart;
+      tailTokens.forEach((tk, wi) => {
+        const dur = (tWeights[wi] / tSum) * Math.max(0.05 * tailTokens.length, le - tailStart);
+        const ws = +curT.toFixed(3);
+        curT += dur;
+        const we = wi === tailTokens.length - 1 ? +le.toFixed(3) : +Math.max(ws + 0.015, curT).toFixed(3);
+        out.push({
+          text: tk,
+          start: ws,
+          end: we,
+          chars: buildCharTimingsSimple(tk, ws, we),
+          recognitionConfidence: avgRec,
+          alignmentConfidence: avgAlign,
+          audioClarity: Number(oldWords[0]?.audioClarity) || 0.78,
+          vocalOverlap: Number(oldWords[0]?.vocalOverlap) || 0.1,
+          recognitionUncertainty: +(1 - Math.min(0.95, 0.5 * avgRec + 0.5 * avgAlign)).toFixed(3),
+          qualityTier: avgRec >= 0.78 && avgAlign >= 0.78 ? 'HIGH' : avgRec >= 0.60 ? 'MEDIUM' : 'LOW',
+          speaker: line?.speaker || 'Lead',
+          flags: Array.isArray(line?.flags) ? line.flags.slice() : [],
+        });
+      });
+      return out;
+    }
+  }
+
+  // 3) Fallback phonetic distribution preserving line envelope
+  const weights = nextTokens.map(estimateMultilingualTokenWeight);
+  const totalWeight = weights.reduce((a, b) => a + b, 0) || nextTokens.length;
   let cur = ls;
   return nextTokens.map((tk, wi) => {
     const dur = (weights[wi] / totalWeight) * (le - ls);
@@ -185,12 +336,105 @@ function redistributeWordsForPolishedLine(
   });
 }
 
+function buildGlossaryLookup(learnedGlossary?: LearnedGlossaryHint) {
+  const latinMap = new Map<string, string>();
+  const zhPhrases: string[] = [];
+  if (!learnedGlossary) return { latinMap, zhPhrases };
+
+  const addLatinList = (arr?: string[]) => {
+    if (!Array.isArray(arr)) return;
+    for (const raw of arr) {
+      const clean = String(raw || '').trim();
+      if (!clean || containsHanzi(clean)) continue;
+      const key = normTokenKey(clean);
+      if (key.length >= 3 && !latinMap.has(key)) {
+        latinMap.set(key, clean);
+      }
+    }
+  };
+  addLatinList(learnedGlossary.custom);
+  addLatinList(learnedGlossary.fr);
+  addLatinList(learnedGlossary.en);
+
+  for (const raw of [...(learnedGlossary.zh || []), ...(learnedGlossary.custom || [])]) {
+    const clean = String(raw || '').trim();
+    if (clean && containsHanzi(clean) && Array.from(clean).length >= 2) {
+      zhPhrases.push(clean);
+    }
+  }
+  return { latinMap, zhPhrases };
+}
+
+function applyLearnedGlossaryToText(
+  text: string,
+  lookup: { latinMap: Map<string, string>; zhPhrases: string[] },
+): string {
+  if (!text || (!lookup.latinMap.size && !lookup.zhPhrases.length)) return text;
+  let out = text;
+
+  if (lookup.latinMap.size) {
+    // 1) Multi-word glossary span lookup (e.g., "l étoile d or" -> "l'Étoile d'Or")
+    const wsParts = out.split(/(\s+)/);
+    const wordPositions: number[] = [];
+    for (let i = 0; i < wsParts.length; i++) {
+      if (wsParts[i] && !/^\s+$/.test(wsParts[i])) wordPositions.push(i);
+    }
+    if (wordPositions.length >= 2) {
+      let wp = 0;
+      while (wp < wordPositions.length) {
+        let matchedSpan = 0;
+        let matchedVal = '';
+        for (let span = Math.min(5, wordPositions.length - wp); span >= 2; span--) {
+          const sliceWords = wordPositions.slice(wp, wp + span).map(idx => wsParts[idx]);
+          const combinedKey = sliceWords.map(w => normTokenKey(w)).join('');
+          if (combinedKey.length >= 4 && lookup.latinMap.has(combinedKey)) {
+            matchedSpan = span;
+            matchedVal = lookup.latinMap.get(combinedKey)!;
+            break;
+          }
+        }
+        if (matchedSpan >= 2 && matchedVal) {
+          const firstIdx = wordPositions[wp];
+          const lastIdx = wordPositions[wp + matchedSpan - 1];
+          const firstTok = wsParts[firstIdx];
+          const cased =
+            /^[A-ZÀ-ÖØ-Þ]/.test(firstTok) && /^[a-zà-öø-ÿ]/.test(matchedVal)
+              ? matchedVal.charAt(0).toUpperCase() + matchedVal.slice(1)
+              : matchedVal;
+          wsParts[firstIdx] = cased;
+          for (let j = firstIdx + 1; j <= lastIdx; j++) wsParts[j] = '';
+          wp += matchedSpan;
+        } else {
+          wp++;
+        }
+      }
+      out = wsParts.join('').replace(/[ \t]{2,}/g, ' ').trim();
+    }
+
+    // 2) Single-token glossary canonical lookup
+    out = out.replace(
+      /\b([A-Za-zÀ-ÿ\u0100-\u024f]+(?:['’\-][A-Za-zÀ-ÿ\u0100-\u024f]+)*)\b/g,
+      (full) => {
+        const k = normTokenKey(full);
+        const learned = lookup.latinMap.get(k);
+        if (!learned || learned === full) return full;
+        if (/^[A-ZÀ-ÖØ-Þ]/.test(full) && /^[a-zà-öø-ÿ]/.test(learned)) {
+          return learned.charAt(0).toUpperCase() + learned.slice(1);
+        }
+        return learned;
+      },
+    );
+  }
+  return out;
+}
+
 export function postProcessTranscribedLines(params: {
   lines: any[];
   langHint?: string;
   declaredLanguage?: string;
   declaredLanguages?: string[];
   qualityConditions?: PostProcessQualityConditions;
+  learnedGlossary?: LearnedGlossaryHint;
 }): {
   lines: any[];
   primaryLanguage: string;
@@ -205,7 +449,10 @@ export function postProcessTranscribedLines(params: {
     declaredLanguage = 'auto',
     declaredLanguages = [],
     qualityConditions = {},
+    learnedGlossary,
   } = params;
+
+  const glossaryLookup = buildGlossaryLookup(learnedGlossary);
 
   let filteredHallucinationCount = 0;
   const nonHallucinated: any[] = [];
@@ -246,6 +493,7 @@ export function postProcessTranscribedLines(params: {
 
   const langCounts = new Map<string, number>();
   let reviewRequiredCount = 0;
+  let glossaryAppliedCount = 0;
 
   // Acoustic difficulty multiplier so confidence stays honest under noisy/reverberated/clipped vocals
   let clarityPenalty = 0;
@@ -254,10 +502,16 @@ export function postProcessTranscribedLines(params: {
   if (qualityConditions.isDistorted) clarityPenalty += 0.06;
   if (qualityConditions.hasOverlappingSingers) clarityPenalty += 0.04;
 
-  const processedLines = nonHallucinated.map((ln, idx) => {
+  const preProcessedLines = nonHallucinated.map((ln, idx) => {
     if (ln.isInstrumentalSection) return ln;
 
-    const polished = orthoAudit.correctedLines[idx];
+    let polished = orthoAudit.correctedLines[idx] || ln.text;
+    const withGlossary = applyLearnedGlossaryToText(polished, glossaryLookup);
+    if (withGlossary !== polished) {
+      polished = withGlossary;
+      glossaryAppliedCount++;
+    }
+
     let updatedWords = Array.isArray(ln.words) ? ln.words : [];
     let updatedText = ln.text;
 
@@ -327,6 +581,51 @@ export function postProcessTranscribedLines(params: {
     };
   });
 
+  // Intra-track repeated chorus harmonization: if exact normalized phrase repeats at higher quality/confidence,
+  // adopt cleaner accents/orthography on noisy chorus repeats while preserving every acoustic timestamp.
+  const chorusQualityScore = (t: string, c: number) =>
+    c + (/[àâäéèêëîïôöùûüÿçœæ]/i.test(t) ? 0.025 : 0) + (/['’]/.test(t) ? 0.015 : 0);
+
+  const bestByNormKey = new Map<string, { text: string; conf: number; score: number; idx: number }>();
+  preProcessedLines.forEach((ln, idx) => {
+    if (!ln || ln.isInstrumentalSection || /\[unclear/i.test(ln.text)) return;
+    const key = normTokenKey(ln.text);
+    if (key.length < 6) return;
+    const conf = Number(ln.recognitionConfidence) || 0.8;
+    const score = chorusQualityScore(ln.text, conf);
+    const existing = bestByNormKey.get(key);
+    if (!existing || score > existing.score + 0.015) {
+      bestByNormKey.set(key, { text: ln.text, conf, score, idx });
+    }
+  });
+  const chorusCountByKey = new Map<string, number>();
+  preProcessedLines.forEach((ln) => {
+    if (!ln || ln.isInstrumentalSection) return;
+    const k = normTokenKey(ln.text);
+    if (k.length >= 6) chorusCountByKey.set(k, (chorusCountByKey.get(k) || 0) + 1);
+  });
+
+  const processedLines = preProcessedLines.map((ln, idx) => {
+    if (!ln || ln.isInstrumentalSection) return ln;
+    const key = normTokenKey(ln.text);
+    const isRepeat = (chorusCountByKey.get(key) || 0) >= 2;
+    const best = bestByNormKey.get(key);
+    const curScore = chorusQualityScore(ln.text, Number(ln.recognitionConfidence) || 0.8);
+    if (best && best.idx !== idx && best.text !== ln.text && best.score >= curScore + 0.025) {
+      const nextWords = redistributeWordsForPolishedLine(best.text, ln);
+      return {
+        ...ln,
+        text: best.text,
+        isRepeatedChorus: ln.isRepeatedChorus || isRepeat,
+        words: nextWords,
+      };
+    }
+    if (isRepeat && !ln.isRepeatedChorus) {
+      return { ...ln, isRepeatedChorus: true };
+    }
+    return ln;
+  });
+
   // Sort detected languages by prevalence, merging declared languages that make sense
   const orderedFromLines = Array.from(langCounts.entries())
     .sort((a, b) => b[1] - a[1])
@@ -356,7 +655,7 @@ export function postProcessTranscribedLines(params: {
     lines: processedLines,
     primaryLanguage,
     detectedLanguages,
-    orthographyFixCount: orthoAudit.changes.length,
+    orthographyFixCount: orthoAudit.changes.length + glossaryAppliedCount,
     filteredHallucinationCount,
     reviewRequiredCount,
   };

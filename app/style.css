@@ -634,11 +634,12 @@ h3 {
   padding: 9px 13px;
 }
 .audio-ai-row > #btnTap {
-  flex: 1 1 132px;
-  min-width: 124px;
+  flex: 1.25 1 168px;
+  min-width: 152px;
   min-height: 40px;
   font-size: 12px;
   padding: 9px 12px;
+  justify-content: space-between;
 }
 .audio-ai-row > #btnVoiceDictate {
   flex: 1 1 132px;
@@ -1123,22 +1124,39 @@ h3 {
   animation: pulseAiTranscribe 1.2s infinite ease-in-out;
 }
 
-/* Studio Tap Sync Button - Tactile Graphite Precision Instrument */
+/* Studio Tap Sync Button - Tactile Graphite Precision Instrument + 6-Step Guided Coordinator */
 #btnTap {
   font-weight: 650;
   border-radius: var(--r);
-  border: 1px solid rgba(203, 213, 225, 0.18);
-  background: linear-gradient(180deg, rgba(30, 36, 50, 0.95) 0%, rgba(19, 23, 33, 0.98) 100%);
+  border: 1px solid rgba(203, 213, 225, 0.22);
+  background: linear-gradient(180deg, rgba(30, 36, 50, 0.96) 0%, rgba(18, 22, 32, 0.98) 100%);
   color: #e6ecf5;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 4px rgba(0, 0, 0, 0.34);
   transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease, opacity 0.16s ease;
 }
+#btnTap .ai-btn-lbl {
+  flex: 1 1 auto;
+  text-align: left;
+}
+#btnTap .tap-btn-step {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: #f6d58e;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  font-variant-numeric: tabular-nums;
+}
 #btnTap.is-ready:not([aria-pressed="true"]) {
-  border-color: rgba(222, 185, 108, 0.34);
+  border-color: rgba(222, 185, 108, 0.44);
   color: #f4ebd8;
+  box-shadow: 0 3px 12px rgba(245, 158, 11, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.10);
 }
 #btnTap:hover:not(:disabled) {
-  border-color: rgba(222, 185, 108, 0.62);
+  border-color: rgba(245, 196, 98, 0.68);
   color: #ffffff;
   background: linear-gradient(180deg, rgba(46, 52, 70, 0.96) 0%, rgba(28, 33, 46, 0.98) 100%);
   transform: translateY(-1px);
@@ -1153,6 +1171,11 @@ h3 {
   color: #ffffff;
   box-shadow: 0 4px 16px rgba(10, 132, 255, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
+#btnTap[aria-pressed="true"] .tap-btn-step {
+  color: #ffffff;
+  background: rgba(2, 6, 23, 0.34);
+  border-color: rgba(191, 219, 254, 0.42);
+}
 
 .tapbox {
   border: 1px solid rgba(10, 132, 255, 0.35);
@@ -1163,10 +1186,324 @@ h3 {
   background: #0e1118;
   box-shadow: var(--shadow-pop);
 }
+.tap-live-cue {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.75);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tap-live-cue.is-approaching {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.14);
+}
+.tap-live-cue.is-optimal {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.72);
+  background: rgba(245, 158, 11, 0.22);
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.28);
+}
+.tap-stepper {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+.tap-step-btn {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 5px;
+  min-width: 0;
+  padding: 5px 6px;
+  text-align: left;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.tap-step-btn:hover {
+  border-color: rgba(125, 211, 252, 0.42);
+  color: var(--text);
+}
+.tap-step-btn .tap-step-num {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+.tap-step-btn .tap-step-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tap-step-chrono {
+  grid-column: 1 / -1;
+  justify-self: start;
+  font-size: 9px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+}
+.tap-step-btn.is-done {
+  border-color: rgba(16, 185, 129, 0.32);
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.08);
+}
+.tap-step-btn.is-done .tap-step-num {
+  background: rgba(16, 185, 129, 0.28);
+  color: #ecfdf5;
+}
+.tap-step-btn.is-done .tap-step-chrono {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.14);
+}
+.tap-step-btn.is-active {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(10, 132, 255, 0.18);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(10, 132, 255, 0.22);
+}
+.tap-step-btn.is-active .tap-step-num {
+  background: #0a84ff;
+  color: #ffffff;
+}
+.tap-step-btn.is-active .tap-step-chrono {
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.22);
+  font-weight: 700;
+}
+.tap-step-track {
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.tap-step-track i {
+  display: block;
+  width: 16.67%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0a84ff, #38bdf8, #10b981);
+  transition: width 0.2s ease;
+}
+.tap-chrono-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.tap-chrono-chip {
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.68);
+  color: var(--text-soft);
+}
+.tap-chrono-chip.is-live {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+}
+.tap-coach-card {
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  background: rgba(15, 23, 42, 0.62);
+  display: grid;
+  gap: 7px;
+}
+.tap-pane {
+  display: grid;
+  gap: 7px;
+}
+.tap-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tap-pane-head strong {
+  font-size: 11.5px;
+  color: var(--text);
+}
+.tap-prep-grid,
+.tap-audit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.tap-prep-grid.tap-prep-4,
+.tap-audit-grid.tap-audit-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.tap-chk-pill,
+.tap-audit-stat {
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 10.5px;
+  color: var(--text-soft);
+}
+.tap-bpm-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.tap-bpm-inline input {
+  width: 50px;
+  min-width: 0;
+  padding: 1px 4px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  border-radius: 4px;
+  border: 1px solid var(--line2);
+  background: rgba(2, 6, 23, 0.6);
+  color: var(--text);
+}
+.tap-chk-pill.is-ok {
+  border-color: rgba(16, 185, 129, 0.40);
+  background: rgba(16, 185, 129, 0.10);
+  color: #a7f3d0;
+}
+.tap-chk-pill.is-warn {
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.10);
+  color: #fde68a;
+}
+.tap-audit-stat {
+  display: grid;
+  gap: 2px;
+}
+.tap-audit-stat span {
+  font-size: 10px;
+  color: var(--muted);
+}
+.tap-audit-stat b {
+  font-size: 12.5px;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.tap-inline-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.tap-mini-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.tap-breakdown-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.tap-bd-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(56, 189, 248, 0.26);
+  background: rgba(56, 189, 248, 0.08);
+  color: #bae6fd;
+  font-variant-numeric: tabular-nums;
+}
+.tap-refine-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tap-nudge-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.tap-pane-actions button.is-preset-active {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(10, 132, 255, 0.22);
+  color: #ffffff;
+}
+.tap-moment-summary {
+  font-size: 11px;
+  line-height: 1.4;
+}
+.tap-moment-pills,
+.tap-pane-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tap-moment-pill {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.10);
+  color: #fde68a;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tap-moment-pill:hover {
+  border-color: rgba(245, 158, 11, 0.72);
+  background: rgba(245, 158, 11, 0.20);
+}
+.tap-moment-pill.is-fusion {
+  border-color: rgba(52, 211, 153, 0.48);
+  background: rgba(16, 185, 129, 0.12);
+  color: #a7f3d0;
+}
+@media (max-width: 680px) {
+  .tap-stepper {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .tap-prep-grid,
+  .tap-audit-grid {
+    grid-template-columns: 1fr;
+  }
+  .tap-prep-grid.tap-prep-4,
+  .tap-audit-grid.tap-audit-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .tap-head {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .tap-title {
   font-size: 12px;
@@ -1185,12 +1522,22 @@ h3 {
   background: var(--accent);
   transform: scale(1.45);
 }
-.tap-tc {
+.tap-tc-wrap {
   margin-left: auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.tap-tc {
   font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--accent-deep);
+}
+.tap-tc-dur {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
 }
 .tap-prog {
   font-size: 11px;
