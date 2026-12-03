@@ -169,6 +169,62 @@ J.FONTS = {
   gf_longcang:      { label: '龙藏草书 (Long Cang)',           family: '"Long Cang"', weight: 400, kind: 'brush', fb: SC_SERIF_FB, gf: 'Long+Cang', theme: 'guofeng', group: 'Classical Chinese' },
   gf_noto_serif_sc: { label: '思源宋体特粗 (Noto Serif SC)',   family: '"Noto Serif SC"', weight: 900, kind: 'mincho', fb: SC_SERIF_FB, gf: 'Noto+Serif+SC:wght@500;700;900', theme: 'guofeng', group: 'Classical Chinese' },
   gf_noto_serif_tc: { label: '思源宋體典雅 (Noto Serif TC)',   family: '"Noto Serif TC"', weight: 700, kind: 'mincho', fb: SC_SERIF_FB, gf: 'Noto+Serif+TC:wght@500;700;900', theme: 'guofeng', group: 'Classical Chinese' },
+
+  /* ---- CINÉMA & AUTEUR — 35mm, Chiaroscuro & Festival Display (12) ---- */
+  cin_cormorant_sc: { label: 'Cormorant SC Bold',        family: '"Cormorant SC"', weight: 700, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Cormorant+SC:wght@600;700', group: 'Cinéma & Auteur', artPool: true },
+  cin_cinzel_dec:   { label: 'Cinzel Decorative Black',  family: '"Cinzel Decorative"', weight: 900, kind: 'display', fb: JP_SERIF_FB, gf: 'Cinzel+Decorative:wght@700;900', group: 'Cinéma & Auteur', artPool: true },
+  cin_fraunces:     { label: 'Fraunces Black',           family: '"Fraunces"', weight: 900, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Fraunces:wght@700;900', group: 'Cinéma & Auteur', artPool: true },
+  cin_prata:        { label: 'Prata Editorial',          family: '"Prata"', weight: 400, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Prata', group: 'Cinéma & Auteur', artPool: true },
+  cin_yeseva:       { label: 'Yeseva One',               family: '"Yeseva One"', weight: 400, kind: 'display', fb: JP_SERIF_FB, gf: 'Yeseva+One', group: 'Cinéma & Auteur', artPool: true },
+  cin_rozha:        { label: 'Rozha One Poster',         family: '"Rozha One"', weight: 400, kind: 'display', fb: JP_SERIF_FB, gf: 'Rozha+One', group: 'Cinéma & Auteur', artPool: true },
+  cin_aboreto:      { label: 'Aboreto Title',            family: '"Aboreto"', weight: 400, kind: 'display', fb: JP_SERIF_FB, gf: 'Aboreto', group: 'Cinéma & Auteur', artPool: true },
+  cin_marcellus:    { label: 'Marcellus Classic',        family: '"Marcellus"', weight: 400, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Marcellus', group: 'Cinéma & Auteur', artPool: true },
+  cin_forum:        { label: 'Forum Roman',              family: '"Forum"', weight: 400, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Forum', group: 'Cinéma & Auteur', artPool: true },
+  cin_baskerville:  { label: 'Libre Baskerville Bold',   family: '"Libre Baskerville"', weight: 700, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Libre+Baskerville:wght@700', group: 'Cinéma & Auteur', artPool: true },
+  cin_spectral:     { label: 'Spectral SC ExtraBold',    family: '"Spectral SC"', weight: 800, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Spectral+SC:wght@700;800', group: 'Cinéma & Auteur', artPool: true },
+  cin_cormorant_gar:{ label: 'Cormorant Garamond Bold',  family: '"Cormorant Garamond"', weight: 700, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Cormorant+Garamond:ital,wght@0,700;1,700', group: 'Cinéma & Auteur', artPool: true },
+
+  /* ---- GALERIE ÉDITORIALE & HAUTE COUTURE (12) ---- */
+  gal_italiana:     { label: 'Italiana Vogue',           family: '"Italiana"', weight: 400, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Italiana', group: 'Galerie Éditoriale', artPool: true },
+  gal_viaoda:       { label: 'Viaoda Libre',             family: '"Viaoda Libre"', weight: 400, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Viaoda+Libre', group: 'Galerie Éditoriale', artPool: true },
+  gal_lustria:      { label: 'Lustria Fine',             family: '"Lustria"', weight: 400, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Lustria', group: 'Galerie Éditoriale', artPool: true },
+  gal_gilda:        { label: 'Gilda Display',            family: '"Gilda Display"', weight: 400, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Gilda+Display', group: 'Galerie Éditoriale', artPool: true },
+  gal_oranienbaum:  { label: 'Oranienbaum',              family: '"Oranienbaum"', weight: 400, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Oranienbaum', group: 'Galerie Éditoriale', artPool: true },
+  gal_vidaloka:     { label: 'Vidaloka Contrast',        family: '"Vidaloka"', weight: 400, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Vidaloka', group: 'Galerie Éditoriale', artPool: true },
+  gal_chonburi:     { label: 'Chonburi Display',         family: '"Chonburi"', weight: 400, kind: 'display', fb: JP_SERIF_FB, gf: 'Chonburi', group: 'Galerie Éditoriale', artPool: true },
+  gal_playfair_sc:  { label: 'Playfair Display SC',      family: '"Playfair Display SC"', weight: 900, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Playfair+Display+SC:wght@700;900', group: 'Galerie Éditoriale', artPool: true },
+  gal_tenorsans:    { label: 'Tenor Sans Atelier',       family: '"Tenor Sans"', weight: 400, kind: 'gothic', fb: JP_SANS_FB, gf: 'Tenor+Sans', group: 'Galerie Éditoriale', artPool: true },
+  gal_federo:       { label: 'Federo Editorial',         family: '"Federo"', weight: 400, kind: 'display', fb: JP_SERIF_FB, gf: 'Federo', group: 'Galerie Éditoriale', artPool: true },
+  gal_bellefair:    { label: 'Bellefair Serif',          family: '"Bellefair"', weight: 400, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Bellefair', group: 'Galerie Éditoriale', artPool: true },
+  gal_alegreya_sc:  { label: 'Alegreya SC Black',        family: '"Alegreya SC"', weight: 900, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Alegreya+SC:wght@700;900', group: 'Galerie Éditoriale', artPool: true },
+
+  /* ---- SCULPTURE CINÉTIQUE & ARCHITECTURE (12) ---- */
+  knt_plus_jakarta: { label: 'Plus Jakarta Extra',       family: '"Plus Jakarta Sans"', weight: 800, kind: 'gothic', fb: JP_SANS_FB, gf: 'Plus+Jakarta+Sans:wght@700;800', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+  knt_epilogue:     { label: 'Epilogue Black',           family: '"Epilogue"', weight: 900, kind: 'gothic', fb: JP_SANS_FB, gf: 'Epilogue:wght@700;900', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+  knt_archivo_nar:  { label: 'Archivo Narrow Bold',      family: '"Archivo Narrow"', weight: 700, kind: 'gothic', fb: JP_SANS_FB, gf: 'Archivo+Narrow:wght@700', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+  knt_work_sans:    { label: 'Work Sans Black',          family: '"Work Sans"', weight: 900, kind: 'gothic', fb: JP_SANS_FB, gf: 'Work+Sans:wght@800;900', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+  knt_dm_sans:      { label: 'DM Sans Black',            family: '"DM Sans"', weight: 900, kind: 'gothic', fb: JP_SANS_FB, gf: 'DM+Sans:wght@700;900', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+  knt_manrope:      { label: 'Manrope ExtraBold',        family: '"Manrope"', weight: 800, kind: 'gothic', fb: JP_SANS_FB, gf: 'Manrope:wght@800', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+  knt_figtree:      { label: 'Figtree Black',            family: '"Figtree"', weight: 900, kind: 'gothic', fb: JP_SANS_FB, gf: 'Figtree:wght@800;900', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+  knt_lexend_tera:  { label: 'Lexend Tera Wide',         family: '"Lexend Tera"', weight: 900, kind: 'display', fb: JP_SANS_FB, gf: 'Lexend+Tera:wght@700;900', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+  knt_julius:       { label: 'Julius Sans One',          family: '"Julius Sans One"', weight: 400, kind: 'gothic', fb: JP_SANS_FB, gf: 'Julius+Sans+One', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+  knt_megrim:       { label: 'Megrim Avant-Garde',       family: '"Megrim"', weight: 400, kind: 'display', fb: JP_SANS_FB, gf: 'Megrim', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+  knt_kode_mono:    { label: 'Kode Mono Signal',         family: '"Kode Mono"', weight: 700, kind: 'mono', fb: JP_SANS_FB, gf: 'Kode+Mono:wght@600;700', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+  knt_azeret_mono:  { label: 'Azeret Mono Extra',        family: '"Azeret Mono"', weight: 800, kind: 'mono', fb: JP_SANS_FB, gf: 'Azeret+Mono:wght@600;800', group: 'Sculpture Cinétique', theme: 'artmotion', artPool: true },
+
+  /* ---- CALLIGRAPHIE, CJK & POÉSIE LYRIQUE (12) ---- */
+  cal_alex_brush:   { label: 'Alex Brush Script',        family: '"Alex Brush"', weight: 400, kind: 'hand', fb: JP_SERIF_FB, gf: 'Alex+Brush', group: 'Calligraphie & Poésie', artPool: true },
+  cal_great_vibes:  { label: 'Great Vibes Script',       family: '"Great Vibes"', weight: 400, kind: 'hand', fb: JP_SERIF_FB, gf: 'Great+Vibes', group: 'Calligraphie & Poésie', artPool: true },
+  cal_pinyon:       { label: 'Pinyon Script Royal',      family: '"Pinyon Script"', weight: 400, kind: 'hand', fb: JP_SERIF_FB, gf: 'Pinyon+Script', group: 'Calligraphie & Poésie', artPool: true },
+  cal_tangerine:    { label: 'Tangerine Bold',           family: '"Tangerine"', weight: 700, kind: 'hand', fb: JP_SERIF_FB, gf: 'Tangerine:wght@700', group: 'Calligraphie & Poésie', artPool: true },
+  cal_sacramento:   { label: 'Sacramento Monoline',      family: '"Sacramento"', weight: 400, kind: 'hand', fb: JP_SERIF_FB, gf: 'Sacramento', group: 'Calligraphie & Poésie', artPool: true },
+  cal_parisienne:   { label: 'Parisienne Lyric',         family: '"Parisienne"', weight: 400, kind: 'hand', fb: JP_SERIF_FB, gf: 'Parisienne', group: 'Calligraphie & Poésie', artPool: true },
+  cal_italianno:    { label: 'Italianno Fine',           family: '"Italianno"', weight: 400, kind: 'hand', fb: JP_SERIF_FB, gf: 'Italianno', group: 'Calligraphie & Poésie', artPool: true },
+  cal_cormorant_inf:{ label: 'Cormorant Infant',         family: '"Cormorant Infant"', weight: 700, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Cormorant+Infant:wght@600;700', group: 'Calligraphie & Poésie', artPool: true },
+  cal_zen_maru:     { label: 'Zen Maru Gothic Black',    family: '"Zen Maru Gothic"', weight: 900, kind: 'round', fb: JP_SANS_FB, gf: 'Zen+Maru+Gothic:wght@700;900', group: 'Calligraphie & Poésie', artPool: true },
+  cal_hachi_maru:   { label: 'Hachi Maru Pop',           family: '"Hachi Maru Pop"', weight: 400, kind: 'hand', fb: JP_SANS_FB, gf: 'Hachi+Maru+Pop', group: 'Calligraphie & Poésie', artPool: true },
+  cal_yusei:        { label: 'Yusei Magic Marker',       family: '"Yusei Magic"', weight: 400, kind: 'round', fb: JP_SANS_FB, gf: 'Yusei+Magic', group: 'Calligraphie & Poésie', artPool: true },
+  cal_kaisei_dec:   { label: 'Kaisei Decol Bold',        family: '"Kaisei Decol"', weight: 700, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Kaisei+Decol:wght@700', group: 'Calligraphie & Poésie', theme: 'guofeng', artPool: true },
 };
 J.GOOGLE_FONTS_URL = 'https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Noto+Sans+JP:wght@300;500;700;900&family=Noto+Serif+JP:wght@300;500;700&family=Zen+Kaku+Gothic+New:wght@900&family=Zen+Old+Mincho:wght@900&family=Kaisei+Tokumin:wght@800&family=M+PLUS+Rounded+1c:wght@800&family=Mochiy+Pop+One&family=DotGothic16&family=Yuji+Syuku&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+JP:wght@400;500;700&display=swap';
 

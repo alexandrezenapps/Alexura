@@ -52,21 +52,23 @@ J.THEMES = {
       'cinNordicMist', 'cinVelvetNoir', 'cinTealOrange', 'cinCriterionInk',
       'cinEclipseChrome', 'cinDuneOchre', 'cinRainySeoul', 'cinGrandPrix',
       'cinSaffronLens', 'cinMonolith',
+      'artAnamorphic70', 'artTechnicolor3Strip', 'artChiaroscuroFilm', 'artBleachBypass',
+      'artKubrickSymmetry', 'artImaxOchre', 'artSilverGelatin', 'artGoldenHourFilm', 'artWidescreenCyan',
     ],
     koma: [0],
     extra: true, extra2: true, sets: ['typo', 'kinetic'], sprinkle: 0,
     fxPatch: { motion: [0.64, 0.88], glitch: [0.14, 0.38], chroma: [0.55, 0.85], decor: [0.42, 0.72], density: [0.38, 0.62], texture: [0.6, 0.9], bgSwitch: [0.35, 0.65] },
     prefers: {
-      layout: ['credits', 'curtain', 'lowerThird', 'frameBox', 'depthStack', 'perspective', 'filmstrip', 'vcols', 'center', 'huge', 'rain', 'typeSpecimen', 'splitScreen'],
-      enter: ['trackIn', 'blur', 'blurStagger', 'iris', 'shutter', 'backlight', 'lightLeak', 'fadeStagger', 'riseMask', 'zoom', 'glint', 'overexpose', 'filmFeed'],
-      hold: ['focusRack', 'drift', 'breathe', 'glintSweep', 'xkParallax', 'xkFocusBreath', 'xkDepthRock', 'xkDoubleVision', 'zoomSlow'],
-      exit: ['trackOutWide', 'dissolve', 'zoomThrough', 'zoomFar', 'blur', 'blurOutStagger', 'irisClose', 'drift', 'lampOff', 'xjFocusPull', 'xjThroughFocus', 'xjShadowStay'],
-      cam: ['dollyIn', 'pullOut', 'rackFocus', 'focusIn', 'orbitDrift', 'panL', 'panR', 'tiltUp', 'tiltDown', 'xqArcSweep', 'xqCraneUp', 'xqLongLens', 'xqPushPull'],
-      fx: ['anamorphic', 'lightRays', 'filmAdvance', 'dustScratches', 'lightSweep', 'filmBurn', 'defocus', 'bloomFlash', 'chroma', 'flash', 'zoom'],
-      trans: ['irisOpen', 'xqBladeRun', 'xqLightLeak', 'xqSoftSweep', 'zoomThrough', 'doorsOpen', 'wipe'],
-      treat: ['softShadow', 'glow', 'gradientV', 'wide', 'tall', 'focusPull', 'fadeChars', 'outline'],
-      bg: ['letterbox', 'rainWindow', 'skyline', 'horizonGlow', 'godRays', 'spotlight', 'filmStrip', 'bokehBg', 'vignettePulse', 'noiseField'],
-      decor: ['timecodeBar', 'lightLeak', 'bokeh', 'cropMarks', 'crosshair', 'reticle', 'starField', 'leaders'],
+      layout: ['credits', 'curtain', 'lowerThird', 'frameBox', 'depthStack', 'perspective', 'filmstrip', 'vcols', 'center', 'huge', 'rain', 'typeSpecimen', 'splitScreen', 'cinAnamorphicSplit', 'cinLetterboxPoem', 'cinPosterMonument', 'cinTrailerStagger'],
+      enter: ['trackIn', 'blur', 'blurStagger', 'iris', 'shutter', 'backlight', 'lightLeak', 'fadeStagger', 'riseMask', 'zoom', 'glint', 'overexpose', 'filmFeed', 'cinShutterFade', 'cinAnamorphicReveal', 'cinLetterTrackRise', 'cinGlowMaterialize'],
+      hold: ['focusRack', 'drift', 'breathe', 'glintSweep', 'xkParallax', 'xkFocusBreath', 'xkDepthRock', 'xkDoubleVision', 'zoomSlow', 'cinCameraBreath', 'cinLensDrift'],
+      exit: ['trackOutWide', 'dissolve', 'zoomThrough', 'zoomFar', 'blur', 'blurOutStagger', 'irisClose', 'drift', 'lampOff', 'xjFocusPull', 'xjThroughFocus', 'xjShadowStay', 'cinReelFade', 'cinShutterClose', 'cinBlurEvaporate'],
+      cam: ['dollyIn', 'pullOut', 'rackFocus', 'focusIn', 'orbitDrift', 'panL', 'panR', 'tiltUp', 'tiltDown', 'xqArcSweep', 'xqCraneUp', 'xqLongLens', 'xqPushPull', 'cinAnamorphicTrack', 'cinSlowDolly', 'cinHandheldBreath', 'cinRackFocusSweep', 'cinVertigoZoom'],
+      fx: ['anamorphic', 'lightRays', 'filmAdvance', 'dustScratches', 'lightSweep', 'filmBurn', 'defocus', 'bloomFlash', 'chroma', 'flash', 'zoom', 'cin35mmHalation', 'cinAnamorphicFlare', 'cinGateWeave', 'cinOpticalVignettePulse', 'cinLightLeakAmber', 'cinLightLeakCobalt'],
+      trans: ['irisOpen', 'xqBladeRun', 'xqLightLeak', 'xqSoftSweep', 'zoomThrough', 'doorsOpen', 'wipe', 'cinAnamorphicWipe', 'cinCelluloidBurn', 'cinApertureIris', 'cinCrossFadeBloom'],
+      treat: ['softShadow', 'glow', 'gradientV', 'wide', 'tall', 'focusPull', 'fadeChars', 'outline', 'cinSilverHalide', 'cinAnamorphicHalo', 'cinNoirDuotone', 'cinShadowPlate'],
+      bg: ['letterbox', 'rainWindow', 'skyline', 'horizonGlow', 'godRays', 'spotlight', 'filmStrip', 'bokehBg', 'vignettePulse', 'noiseField', 'cinAnamorphicBeam', 'cinVolumetricMist', 'cinFilmGateGrain', 'cinGoldenHourRays'],
+      decor: ['timecodeBar', 'lightLeak', 'bokeh', 'cropMarks', 'crosshair', 'reticle', 'starField', 'leaders', 'cinFilmSprockets', 'cinTimecodeLeader', 'cinCrosshairLens', 'cinSafeTitleMarks'],
     },
     avoid: { hold: ['jitter', 'glitchtick', 'jelly', 'eqBounce'], decor: ['confetti', 'heartsStars', 'polkaPatch', 'memphis'], bg: ['polka', 'checker'] },
   },
@@ -176,22 +178,25 @@ J.THEMES = {
       'kineticPop', 'bauhausKinetic', 'popArtBenDay', 'stereo3D', 'glitchPrism', 'caution', 'acid', 'blueprint', 'candy', 'rouge',
       'amSwissKinetic', 'amBrutalistType', 'amOpArtWave', 'amMemphisGroove', 'amRisographInk',
       'amGalleryPoster', 'amNeonKinetic', 'amCollageCut', 'amFoldOrigami', 'amKineticBrass',
+      'artKineticPrisme', 'artHoloRefraction', 'artChromostereopsis', 'artVaporChromatic',
+      'artLaserStage8K', 'artKineticSwissPoster', 'artGlitchSculpture', 'artAudioReactivePulse',
+      'artRisographDuotone', 'artOpArtIllusion', 'artSonicShockwave', 'artAuroraSymphony',
     ],
     koma: [0],
     extra: true, extra2: true, sets: ['typo', 'kinetic'], sprinkle: 0,
     fontTheme: 'artmotion', fontSwap: 0.92,
     fxPatch: { motion: [0.78, 0.98], glitch: [0.38, 0.78], chroma: [0.58, 0.92], decor: [0.64, 0.96], density: [0.55, 0.85], texture: [0.35, 0.65], bgSwitch: [0.5, 0.85] },
     prefers: {
-      layout: ['xbIsoStack', 'perspective', 'diag', 'stickerBomb', 'flipBoard', 'crossBands', 'tunnel', 'xbTwistFrames', 'xbDonut', 'xbHoneycomb', 'xbCompGrid', 'xdHelix', 'xdPivotFan', 'cube', 'accordion'],
-      enter: ['knWordSpin', 'knStretchOut', 'knHingeDrop', 'flipX', 'flipY', 'domino', 'fold', 'squashDrop', 'glitchIn', 'slice', 'vSlice', 'xePieceVortex', 'xeGearTick'],
-      hold: ['skewWobble', 'rotateSlow', 'orbitSmall', 'xkZigzagFlip', 'xkSpinOne', 'xkParallax', 'kzSquashWave', 'kzSlinky', 'glitchtick', 'flipSwap'],
-      exit: ['flipOutX', 'flipOutY', 'foldOut', 'shatterLite', 'vSliceDrop', 'glitchDissolve', 'explode', 'dominoOut', 'xjQuarterTurn', 'xhConcertina'],
-      cam: ['barrelRoll', 'roll', 'dutch', 'knTiltKick', 'knCardFlip', 'knShearKick', 'xqTickRoll', 'xqDriftTurn', 'kzRecoil', 'knJumpCut'],
-      fx: ['amFx3DFlipCube', 'amFxGlitchTear', 'amFxPopBenDayFlash', 'amFxKineticPrism', 'amFxIsoPulse', 'perspectiveTilt', 'kaleido', 'halftone', 'duotone', 'pixelSort', 'shatter', 'xrQuadCycle', 'xrFlipTiles', 'xrAccordion', 'xrRibbonTwist', 'kzCardSlam', 'slice', 'chroma'],
-      trans: ['amTransPrismFold', 'amTransBauhausSlide', 'amTransComicWipe', 'cubeTurn', 'shatterTiles', 'sliceShift', 'diagonalWipe', 'spinOut', 'knCornerSwing', 'xqAccordion', 'xqFlipOver', 'xqPropeller'],
-      treat: ['amTreat3DAnaglyph', 'amTreatIsoDepth', 'amTreatPopCMYK', 'amTreatPopStarburst', 'amTreatKineticSlice', 'amTreatBauhausBlock', 'amTreatGlitchPrism', 'extrude', 'longShadow', 'hardShadow', 'outlineFill', 'doubleOutline', 'halftone', 'stripes', 'splitColor', 'xoBandExtrude'],
-      bg: ['amBgIsoPrism', 'amBgIsoLattice', 'amBgPopBenDay', 'amBgComicPanels', 'amBgBauhausGeo', 'amBgBauhausGrid', 'amBgOpMoire', 'isoCubes', 'triTess', 'moire', 'checker', 'polka', 'halftoneFade', 'xpFoldPlanes', 'xpLissajous', 'kzBigGears', 'xpShiftRows'],
-      decor: ['amDecoBauhaus', 'amDecoComicBurst', 'amDecoIsoCube', 'xmMoire', 'xmSpiro', 'xmIsoCubes', 'xmGears', 'xmPendulum', 'glitchRects', 'shapes', 'stripes', 'triangleSpin', 'memphis'],
+      layout: ['xbIsoStack', 'perspective', 'diag', 'stickerBomb', 'flipBoard', 'crossBands', 'tunnel', 'xbTwistFrames', 'xbDonut', 'xbHoneycomb', 'xbCompGrid', 'xdHelix', 'xdPivotFan', 'cube', 'accordion', 'artKineticOrbit', 'artPrismShardsLayout', 'artSonicCascade'],
+      enter: ['knWordSpin', 'knStretchOut', 'knHingeDrop', 'flipX', 'flipY', 'domino', 'fold', 'squashDrop', 'glitchIn', 'slice', 'vSlice', 'xePieceVortex', 'xeGearTick', 'artPrismSnapIn', 'artHarmonicCascadeIn', 'cinPrismAssemble'],
+      hold: ['skewWobble', 'rotateSlow', 'orbitSmall', 'xkZigzagFlip', 'xkSpinOne', 'xkParallax', 'kzSquashWave', 'kzSlinky', 'glitchtick', 'flipSwap', 'artBeatHarmonicOsc', 'artOpArtMoirePulse', 'cinKineticWave'],
+      exit: ['flipOutX', 'flipOutY', 'foldOut', 'shatterLite', 'vSliceDrop', 'glitchDissolve', 'explode', 'dominoOut', 'xjQuarterTurn', 'xhConcertina', 'artPrismShatterOut', 'artSpectralFlyOut', 'cinPrismScatter'],
+      cam: ['barrelRoll', 'roll', 'dutch', 'knTiltKick', 'knCardFlip', 'knShearKick', 'xqTickRoll', 'xqDriftTurn', 'kzRecoil', 'knJumpCut', 'cinKineticPendulum', 'cinBeatSnapZoom'],
+      fx: ['amFx3DFlipCube', 'amFxGlitchTear', 'amFxPopBenDayFlash', 'amFxKineticPrism', 'amFxIsoPulse', 'perspectiveTilt', 'kaleido', 'halftone', 'duotone', 'pixelSort', 'shatter', 'xrQuadCycle', 'xrFlipTiles', 'xrAccordion', 'xrRibbonTwist', 'kzCardSlam', 'slice', 'chroma', 'artPrismaticChromaBurst', 'artLaserScanPrism', 'cinPrismSplitFX'],
+      trans: ['amTransPrismFold', 'amTransBauhausSlide', 'amTransComicWipe', 'cubeTurn', 'shatterTiles', 'sliceShift', 'diagonalWipe', 'spinOut', 'knCornerSwing', 'xqAccordion', 'xqFlipOver', 'xqPropeller', 'artPrismaticRefract', 'artKineticShutterSpin'],
+      treat: ['amTreat3DAnaglyph', 'amTreatIsoDepth', 'amTreatPopCMYK', 'amTreatPopStarburst', 'amTreatKineticSlice', 'amTreatBauhausBlock', 'amTreatGlitchPrism', 'extrude', 'longShadow', 'hardShadow', 'outlineFill', 'doubleOutline', 'halftone', 'stripes', 'splitColor', 'xoBandExtrude', 'artPrismaticSplit', 'artLaserNeonRim'],
+      bg: ['amBgIsoPrism', 'amBgIsoLattice', 'amBgPopBenDay', 'amBgComicPanels', 'amBgBauhausGeo', 'amBgBauhausGrid', 'amBgOpMoire', 'isoCubes', 'triTess', 'moire', 'checker', 'polka', 'halftoneFade', 'xpFoldPlanes', 'xpLissajous', 'kzBigGears', 'xpShiftRows', 'artPrismaticRayField', 'artLaserStageMatrix', 'artOpArtWaveGrid'],
+      decor: ['amDecoBauhaus', 'amDecoComicBurst', 'amDecoIsoCube', 'xmMoire', 'xmSpiro', 'xmIsoCubes', 'xmGears', 'xmPendulum', 'glitchRects', 'shapes', 'stripes', 'triangleSpin', 'memphis', 'artAudioSpectrumArc', 'artKineticCompass', 'artPrismaticReticle'],
     },
   },
   futuristic: {
@@ -230,21 +235,24 @@ J.THEMES = {
       'luxParisRunway', 'luxMilanTravel', 'luxMarbleGallery', 'luxEspressoDoc',
       'luxChampagneSilk', 'luxNordicLinen', 'luxTerracotta', 'luxSatinMidnight',
       'luxBotanicalVogue', 'luxMonochromeMag',
+      'artHauteCoutureVogue', 'artChampagneAtelier', 'artObsidianVelvet', 'artEmeraldSalon',
+      'artPearlEditorial', 'artAmberSilk', 'artTerracottaSun', 'artPlatineSwiss',
+      'artRoseQuartzSatin', 'artBotanicalSepia', 'artSculptureIvory',
     ],
     koma: [0],
     extra: true, extra2: true, sets: ['typo', 'kinetic'], sprinkle: 0,
     fxPatch: { motion: [0.46, 0.72], glitch: [0.02, 0.16], chroma: [0.15, 0.42], decor: [0.35, 0.65], density: [0.28, 0.5], texture: [0.5, 0.8], bgSwitch: [0.22, 0.45] },
     prefers: {
-      layout: ['gloss', 'columnsBig', 'justified', 'quote', 'dropCap', 'lowerThird', 'vcols', 'frameBox', 'center', 'arcTop', 'typeSpecimen', 'filmstrip', 'magazine'],
-      enter: ['trackIn', 'fadeStagger', 'blurStagger', 'wipe', 'unroll', 'lightLeak', 'glint', 'riseMask', 'cursorSweep', 'strokeDraw', 'tyLineWipe'],
-      hold: ['breathe', 'drift', 'shimmer', 'glintSweep', 'shadowSway', 'focusRack', 'xkFocusBreath', 'xkTallBreath'],
-      exit: ['trackOutWide', 'dissolve', 'drift', 'blurOutStagger', 'sweepCover', 'sinkMask', 'wipe', 'undraw'],
-      cam: ['dollyIn', 'pullOut', 'driftDiag', 'panL', 'panR', 'tiltUp', 'handheld', 'xqWalkCam', 'xqLongLens', 'xqLevelOut'],
-      fx: ['lightSweep', 'filmBurn', 'whiteFrame', 'defocus', 'lightRays', 'dustScratches', 'chroma'],
-      trans: ['xqSoftSweep', 'xqLightLeak', 'xqPagePeel', 'wipe', 'cover', 'uncover', 'irisOpen'],
-      treat: ['softShadow', 'gradientV', 'wide', 'emphasisDots', 'underline', 'fadeChars', 'kerningWide', 'toneShadow'],
-      bg: ['marble', 'oceanWaves', 'mountains', 'horizonGlow', 'bokehBg', 'particlesBg', 'gradientSweep', 'spotlight', 'borderFrame'],
-      decor: ['leaders', 'cropMarks', 'rulerEdge', 'lightLeak', 'bokeh', 'twinkle', 'constellation', 'dateStamp', 'swatches'],
+      layout: ['gloss', 'columnsBig', 'justified', 'quote', 'dropCap', 'lowerThird', 'vcols', 'frameBox', 'center', 'arcTop', 'typeSpecimen', 'filmstrip', 'magazine', 'artEditorialSpread', 'artMuseumPlacard', 'artGalleryArch'],
+      enter: ['trackIn', 'fadeStagger', 'blurStagger', 'wipe', 'unroll', 'lightLeak', 'glint', 'riseMask', 'cursorSweep', 'strokeDraw', 'tyLineWipe', 'artSilkVeilLift', 'artGoldLeafUnfold'],
+      hold: ['breathe', 'drift', 'shimmer', 'glintSweep', 'shadowSway', 'focusRack', 'xkFocusBreath', 'xkTallBreath', 'artSatinShimmer', 'artEditorialFloat'],
+      exit: ['trackOutWide', 'dissolve', 'drift', 'blurOutStagger', 'sweepCover', 'sinkMask', 'wipe', 'undraw', 'artRunwayCurtainOut', 'artParchmentFold'],
+      cam: ['dollyIn', 'pullOut', 'driftDiag', 'panL', 'panR', 'tiltUp', 'handheld', 'xqWalkCam', 'xqLongLens', 'xqLevelOut', 'cinGalleryGlide', 'cinRunwayDolly', 'cinEditorialDrift'],
+      fx: ['lightSweep', 'filmBurn', 'whiteFrame', 'defocus', 'lightRays', 'dustScratches', 'chroma', 'artPearlDiffuseBloom', 'artDiamondCaustics', 'artOilVarnishGlaze'],
+      trans: ['xqSoftSweep', 'xqLightLeak', 'xqPagePeel', 'wipe', 'cover', 'uncover', 'irisOpen', 'artSilkFoldWipe', 'artMagazineSpreadFlip', 'artGalleryCurtain'],
+      treat: ['softShadow', 'gradientV', 'wide', 'emphasisDots', 'underline', 'fadeChars', 'kerningWide', 'toneShadow', 'artChampagneBevel', 'artVelvetEmbossed', 'artGoldLeafFoil'],
+      bg: ['marble', 'oceanWaves', 'mountains', 'horizonGlow', 'bokehBg', 'particlesBg', 'gradientSweep', 'spotlight', 'borderFrame', 'artRunwaySpotGrid', 'artSilkPleatsBg', 'artMuseumArchBg'],
+      decor: ['leaders', 'cropMarks', 'rulerEdge', 'lightLeak', 'bokeh', 'twinkle', 'constellation', 'dateStamp', 'swatches', 'artAtelierRulerTicks', 'artCoutureMonogram', 'artMuseumFrameMatte'],
     },
     avoid: { hold: ['jitter', 'glitchtick', 'glitchJump', 'jelly'], fx: ['block', 'mosaic', 'invert', 'tvStatic', 'edgeDetect'], decor: ['glitchRects', 'barcode', 'qrBlock', 'confetti'] },
   },
@@ -461,7 +469,133 @@ J.THEMES = {
   },
   ballad: {
     name: 'バラード', moods: ['calm', 'emotional'], koma: [0],
-    styles: ['gold', 'sakura', 'ocean', 'sunset', 'forest', 'paper', 'specimen', 'atelierLux', 'noir', 'luxMaisonIvory', 'luxNoirCashmere', 'luxChampagneSilk', 'luxRiviera', 'cinAmberNocturne', 'cinNordicMist', 'mvRnbVelvet', 'aniDreamyLofi', 'aniSunsetSakura', 'aniCrystalFairy', 'compCentreSilk'],
+    styles: ['gold', 'sakura', 'ocean', 'sunset', 'forest', 'paper', 'specimen', 'atelierLux', 'noir', 'luxMaisonIvory', 'luxNoirCashmere', 'luxChampagneSilk', 'luxRiviera', 'cinAmberNocturne', 'cinNordicMist', 'mvRnbVelvet', 'aniDreamyLofi', 'aniSunsetSakura', 'aniCrystalFairy', 'compCentreSilk', 'artGoldenHourFilm', 'artImpressionistMist', 'artRoseQuartzSatin', 'artAuroraSymphony'],
+  },
+  atelier35mm: {
+    name: 'ATELIER CINÉMA 35MM',
+    moods: ['emotional', 'editorial', 'calm'],
+    styles: [
+      'artAnamorphic70', 'artTechnicolor3Strip', 'artChiaroscuroFilm', 'artBleachBypass',
+      'artGodardNouvelle', 'artKubrickSymmetry', 'artNeonNoirRain', 'artImaxOchre',
+      'artSilverGelatin', 'artGoldenHourFilm', 'artVelvetGiallo', 'artWidescreenCyan',
+      'bladeCinema', 'cinAnamorphic', 'cinSilverHalide', 'cinCriterionInk',
+    ],
+    koma: [0], extra: true, extra2: true, sets: ['typo', 'kinetic'], sprinkle: 0.08,
+    fontTheme: 'cinema35', fontSwap: 0.92,
+    fxPatch: { motion: [0.62, 0.88], glitch: [0.1, 0.34], chroma: [0.48, 0.84], decor: [0.45, 0.78], density: [0.4, 0.68], texture: [0.62, 0.92], bgSwitch: [0.35, 0.68] },
+    prefers: {
+      layout: ['cinAnamorphicSplit', 'cinLetterboxPoem', 'cinPosterMonument', 'cinTrailerStagger', 'cinTwinAxisCross', 'cinStackedHeadline', 'lowerThird', 'splitScreen'],
+      enter: ['cinShutterFade', 'cinAnamorphicReveal', 'cinLetterTrackRise', 'cinTiltUpFocus', 'cinGlowMaterialize', 'trackIn', 'blurStagger'],
+      hold: ['cinCameraBreath', 'cinLensDrift', 'cinFilmJitter', 'cinVerticalFloat', 'focusRack', 'breathe'],
+      exit: ['cinReelFade', 'cinShutterClose', 'cinBlurEvaporate', 'cinTrackDriftOut', 'dissolve', 'trackOutWide'],
+      cam: ['cinAnamorphicTrack', 'cinSlowDolly', 'cinHandheldBreath', 'cinVertigoZoom', 'cinSteadicamOrbit', 'cinRackFocusSweep', 'cinCraneRise'],
+      fx: ['cin35mmHalation', 'cinAnamorphicFlare', 'cinGateWeave', 'cinBleachGrain', 'cinOpticalVignettePulse', 'cinDiopterSplit', 'cinLightLeakAmber', 'cinLightLeakCobalt', 'cinSoftMistFilter'],
+      trans: ['cinAnamorphicWipe', 'cinCelluloidBurn', 'cinApertureIris', 'cinReelSlip', 'cinWidescreenShut', 'cinCrossFadeBloom', 'cinFlashExposure'],
+      treat: ['cinSilverHalide', 'cinAnamorphicHalo', 'cinNoirDuotone', 'cinEditorialStroke', 'cinShadowPlate', 'cinMetallicSheen', 'cinDoubleRuleUnderline'],
+      bg: ['cinAnamorphicBeam', 'cinVolumetricMist', 'cinFilmGateGrain', 'cinNoirRainStreaks', 'cinGoldenHourRays', 'cinMoonlightFog'],
+      decor: ['cinFilmSprockets', 'cinTimecodeLeader', 'cinCrosshairLens', 'cinSafeTitleMarks', 'cinShutterBlades', 'cinFocalScale', 'cinCornerBrackets'],
+    },
+  },
+  beauxarts: {
+    name: 'MUSÉE & BEAUX-ARTS',
+    moods: ['calm', 'emotional', 'editorial'],
+    styles: [
+      'artBaroqueGoldLeaf', 'artImpressionistMist', 'artSumieVermilion', 'artArtDecoGatsby',
+      'artUkiyoeWoodblock', 'artFrescoMarble', 'artRenoirPastel', 'artMonolithBrutalist',
+      'artStainedGlassGothic', 'artConstructivistRed', 'artBotanicalSepia', 'artSculptureIvory',
+      'specimen', 'paper', 'atelierLux', 'gold',
+    ],
+    koma: [0], extra: true, extra2: true, sets: ['typo', 'kinetic'], sprinkle: 0.08,
+    fontTheme: 'fineart', fontSwap: 0.9,
+    fxPatch: { motion: [0.46, 0.74], glitch: [0.02, 0.14], chroma: [0.16, 0.42], decor: [0.5, 0.82], density: [0.3, 0.56], texture: [0.58, 0.9], bgSwitch: [0.28, 0.56] },
+    prefers: {
+      layout: ['artMuseumPlacard', 'artGalleryArch', 'artTriptychCanvas', 'cinGalleryWatermark', 'cinVerticalPoemAxis', 'frameBox', 'vcols'],
+      enter: ['artBrushWashIn', 'artGoldLeafUnfold', 'cinCurtainPart', 'fadeStagger', 'riseMask'],
+      hold: ['artChiaroscuroSway', 'artWatercolorRipple', 'cinRotationalSway', 'breathe', 'drift'],
+      exit: ['artInkDissolve', 'artParchmentFold', 'cinBlurEvaporate', 'dissolve'],
+      cam: ['cinGalleryGlide', 'cinTableauTilt', 'cinSlowDolly', 'xqLongLens', 'orbitDrift'],
+      fx: ['artOilVarnishGlaze', 'artGildedDustMotes', 'artRisoPaperGrain', 'cinSoftMistFilter', 'lightSweep'],
+      trans: ['artGalleryCurtain', 'artPigmentWashTrans', 'cinCrossFadeBloom', 'xqSoftSweep'],
+      treat: ['artGoldLeafFoil', 'artEngravingHatch', 'artImpastoStroke', 'cinGoldGiltRim', 'cinEmbossHighlight', 'cinChalkOutline'],
+      bg: ['artChiaroscuroOil', 'artMuseumArchBg', 'artInkWashHorizon', 'cinMarbleVeins', 'cinArchitecturalCols'],
+      decor: ['artGildedCornerFiligree', 'artMuseumFrameMatte', 'artCalligraphicStroke', 'cinGoldenRatioSpiral', 'cinDoubleRuleMargin'],
+    },
+  },
+  clairObscur: {
+    name: 'HAUTE COUTURE & ÉDITORIAL',
+    moods: ['editorial', 'graphic', 'calm'],
+    styles: [
+      'artHauteCoutureVogue', 'artChampagneAtelier', 'artObsidianVelvet', 'artEmeraldSalon',
+      'artPearlEditorial', 'artAmberSilk', 'artCobaltGallery', 'artMidnightOpera',
+      'artTerracottaSun', 'artPlatineSwiss', 'artRoseQuartzSatin', 'artNoirGalaxie',
+      'luxMaisonIvory', 'luxParisRunway', 'luxChampagneSilk', 'luxNoirCashmere',
+    ],
+    koma: [0], extra: true, extra2: true, sets: ['typo', 'kinetic'], sprinkle: 0.08,
+    fontTheme: 'couture', fontSwap: 0.9,
+    fxPatch: { motion: [0.56, 0.82], glitch: [0.05, 0.22], chroma: [0.24, 0.56], decor: [0.46, 0.78], density: [0.36, 0.62], texture: [0.25, 0.58], bgSwitch: [0.32, 0.64] },
+    prefers: {
+      layout: ['artEditorialSpread', 'artSwissAsymmetric', 'cinDualContrastBand', 'cinAnamorphicSplit', 'splitScreen', 'vcols', 'lowerThird'],
+      enter: ['artSilkVeilLift', 'cinAnamorphicReveal', 'cinLetterTrackRise', 'trackIn', 'wipe'],
+      hold: ['artSatinShimmer', 'artEditorialFloat', 'cinCameraBreath', 'breathe', 'shimmer'],
+      exit: ['artRunwayCurtainOut', 'cinTrackDriftOut', 'cinCurtainDrop', 'trackOutWide', 'dissolve'],
+      cam: ['cinRunwayDolly', 'cinEditorialDrift', 'cinSteadicamOrbit', 'dollyIn', 'panR'],
+      fx: ['artPearlDiffuseBloom', 'artDiamondCaustics', 'cinAnamorphicFlare', 'lightSweep'],
+      trans: ['artSilkFoldWipe', 'artMagazineSpreadFlip', 'cinDiagonalRazor', 'cinDoorOpen', 'wipe'],
+      treat: ['artChampagneBevel', 'artVelvetEmbossed', 'cinSplitBlockBg', 'cinFrostedPlate', 'cinInkStampBorder', 'wide'],
+      bg: ['artRunwaySpotGrid', 'artSilkPleatsBg', 'cinSilkHorizon', 'cinVelvetCurtain', 'cinGlassFacets'],
+      decor: ['artAtelierRulerTicks', 'artCoutureMonogram', 'cinWatermarkLine', 'cinCornerBrackets', 'cinIndexTabStrip'],
+    },
+  },
+  cinetique8k: {
+    name: 'SCÈNE CINÉTIQUE 8K',
+    moods: ['pop', 'graphic', 'glitch'],
+    styles: [
+      'artKineticPrisme', 'artHoloRefraction', 'artChromostereopsis', 'artVaporChromatic',
+      'artLaserStage8K', 'artKineticSwissPoster', 'artGlitchSculpture', 'artAudioReactivePulse',
+      'artRisographDuotone', 'artOpArtIllusion', 'artSonicShockwave', 'artAuroraSymphony',
+      'stagePrism', 'kineticPop', 'mvKpopNeon', 'stereo3D',
+    ],
+    koma: [0], extra: true, extra2: true, sets: ['typo', 'kinetic'], sprinkle: 0.1,
+    fontTheme: 'kineticart', fontSwap: 0.94,
+    fxPatch: { motion: [0.78, 0.98], glitch: [0.24, 0.66], chroma: [0.62, 0.96], decor: [0.68, 0.98], density: [0.58, 0.88], texture: [0.22, 0.55], bgSwitch: [0.54, 0.9] },
+    prefers: {
+      layout: ['artKineticOrbit', 'artPrismShardsLayout', 'artSonicCascade', 'cinDiagonalPoster', 'xbIsoStack', 'equalizer', 'tunnel'],
+      enter: ['artPrismSnapIn', 'artHarmonicCascadeIn', 'cinPrismAssemble', 'cinBeatStaggerPop', 'cinWhipBrakeIn', 'knWordSpin'],
+      hold: ['artBeatHarmonicOsc', 'artOpArtMoirePulse', 'cinPulseScale', 'cinKineticWave', 'cinPrismOrbitHold', 'beatHop'],
+      exit: ['artPrismShatterOut', 'artSpectralFlyOut', 'cinPrismScatter', 'cinWhipOut', 'zoomThrough'],
+      cam: ['cinKineticPendulum', 'cinBeatSnapZoom', 'cinHeartbeatPunch', 'cinPendulumRoll', 'barrelRoll', 'beatPunch'],
+      fx: ['artPrismaticChromaBurst', 'artLaserScanPrism', 'cinPrismSplitFX', 'cinRGBEchoShift', 'cinRadialBlurPulse', 'cinBokehFlareBurst', 'cinBloomStrobe'],
+      trans: ['artPrismaticRefract', 'artKineticShutterSpin', 'cinPrismShatterTrans', 'cinQuadrantSwap', 'cinZoomPortal'],
+      treat: ['artPrismaticSplit', 'artLaserNeonRim', 'cinPrismChromaRim', 'cinNeonTubeGlow', 'cinKineticUnderline'],
+      bg: ['artPrismaticRayField', 'artLaserStageMatrix', 'artOpArtWaveGrid', 'cinSoundwaveHorizon', 'cinKineticConcentric', 'cinHorizonGrid3D', 'cinAuroraRibbons'],
+      decor: ['artAudioSpectrumArc', 'artKineticCompass', 'artPrismaticReticle', 'cinSoundTrackBar', 'cinOrbitSatellites', 'cinSparkleStars'],
+    },
+  },
+  skills20: {
+    name: '20 MASTER SKILLS · SYNTHÈSE',
+    moods: ['editorial', 'emotional', 'pop', 'graphic'],
+    styles: [
+      'artAnamorphic70', 'artChiaroscuroFilm', 'artBaroqueGoldLeaf', 'artArtDecoGatsby',
+      'artHauteCoutureVogue', 'artChampagneAtelier', 'artCobaltGallery', 'artKineticPrisme',
+      'artHoloRefraction', 'artLaserStage8K', 'artAudioReactivePulse', 'artAuroraSymphony',
+      'artSumieVermilion', 'artUkiyoeWoodblock', 'artGoldenHourFilm', 'artMidnightOpera',
+      'artObsidianVelvet', 'artPlatineSwiss', 'artRisographDuotone', 'artChromostereopsis',
+    ],
+    koma: [0], extra: true, extra2: true, sets: ['typo', 'kinetic'], sprinkle: 0.14,
+    fontTheme: 'skills20', fontSwap: 0.94,
+    fxPatch: { motion: [0.68, 0.94], glitch: [0.16, 0.48], chroma: [0.52, 0.88], decor: [0.58, 0.92], density: [0.46, 0.78], texture: [0.42, 0.78], bgSwitch: [0.42, 0.78] },
+    prefers: {
+      layout: ['cinAnamorphicSplit', 'cinPosterMonument', 'artMuseumPlacard', 'artGalleryArch', 'artEditorialSpread', 'artSwissAsymmetric', 'artKineticOrbit', 'artSonicCascade'],
+      enter: ['cinShutterFade', 'cinAnamorphicReveal', 'artBrushWashIn', 'artGoldLeafUnfold', 'artSilkVeilLift', 'artPrismSnapIn', 'artHarmonicCascadeIn'],
+      hold: ['cinCameraBreath', 'cinLensDrift', 'cinPulseScale', 'artChiaroscuroSway', 'artSatinShimmer', 'artBeatHarmonicOsc'],
+      exit: ['cinReelFade', 'artInkDissolve', 'artRunwayCurtainOut', 'artPrismShatterOut', 'cinBlurEvaporate'],
+      cam: ['cinAnamorphicTrack', 'cinSlowDolly', 'cinSteadicamOrbit', 'cinGalleryGlide', 'cinRunwayDolly', 'cinKineticPendulum', 'cinBeatSnapZoom'],
+      fx: ['cin35mmHalation', 'cinAnamorphicFlare', 'artOilVarnishGlaze', 'artGildedDustMotes', 'artPearlDiffuseBloom', 'artPrismaticChromaBurst', 'artLaserScanPrism'],
+      trans: ['cinAnamorphicWipe', 'cinApertureIris', 'artGalleryCurtain', 'artSilkFoldWipe', 'artPrismaticRefract', 'cinCrossFadeBloom'],
+      treat: ['cinSilverHalide', 'cinAnamorphicHalo', 'artGoldLeafFoil', 'artChampagneBevel', 'artPrismaticSplit', 'artLaserNeonRim', 'cinKineticUnderline'],
+      bg: ['cinAnamorphicBeam', 'cinVolumetricMist', 'artChiaroscuroOil', 'artMuseumArchBg', 'artRunwaySpotGrid', 'artPrismaticRayField', 'artLaserStageMatrix', 'cinAuroraRibbons'],
+      decor: ['cinFilmSprockets', 'cinTimecodeLeader', 'artGildedCornerFiligree', 'artCoutureMonogram', 'artAudioSpectrumArc', 'artKineticCompass', 'cinCornerBrackets'],
+    },
   },
 };
 J.THEME_ORDER = Object.keys(J.THEMES);
@@ -572,20 +706,39 @@ J.omakase = (project, rnd = Math.random, themeId = null, audio = null) => {
     return out;
   };
   if (T && T.fontTheme) {
-    const tf = Object.entries(J.FONTS).filter(([k, f]) => !f.user && f.theme === T.fontTheme && (!J.randomOk || J.randomOk(project, 'font', k)));
-    const dispPool = tf.filter(([, f]) => f.kind === 'display' || f.kind === 'round' || f.kind === 'pixel' || f.kind === 'brush').map(([k]) => k);
-    const serifPool = tf.filter(([, f]) => f.kind === 'mincho' || f.kind === 'brush').map(([k]) => k);
+    let tf = Object.entries(J.FONTS).filter(([k, f]) => !f.user && (!J.randomOk || J.randomOk(project, 'font', k)));
+    if (T.fontTheme === 'cinema35') {
+      tf = tf.filter(([, f]) => f.artPool && (f.group === 'Cinéma & Auteur' || f.group === 'Galerie Éditoriale' || f.kind === 'mono'));
+    } else if (T.fontTheme === 'fineart') {
+      tf = tf.filter(([, f]) => f.artPool && (f.group === 'Galerie Éditoriale' || f.group === 'Calligraphie & Poésie' || f.group === 'Cinéma & Auteur'));
+    } else if (T.fontTheme === 'couture') {
+      tf = tf.filter(([, f]) => f.artPool && (f.group === 'Galerie Éditoriale' || f.group === 'Cinéma & Auteur' || f.group === 'Sculpture Cinétique'));
+    } else if (T.fontTheme === 'kineticart') {
+      tf = tf.filter(([, f]) => f.artPool && (f.group === 'Sculpture Cinétique' || f.kind === 'display' || f.kind === 'mono'));
+    } else if (T.fontTheme === 'skills20') {
+      tf = tf.filter(([, f]) => f.artPool);
+    } else {
+      tf = tf.filter(([, f]) => f.theme === T.fontTheme || f.artPool);
+    }
+    const dispPool = tf.filter(([, f]) => f.kind === 'display' || f.kind === 'round' || f.kind === 'pixel' || f.kind === 'brush' || f.kind === 'hand' || f.artPool).map(([k]) => k);
+    const serifPool = tf.filter(([, f]) => f.kind === 'mincho' || f.kind === 'brush' || f.kind === 'hand').map(([k]) => k);
     const bodyPool = tf.filter(([, f]) => f.kind === 'gothic' || f.kind === 'round' || f.kind === 'display' || f.kind === 'mincho').map(([k]) => k);
     const monoPool = tf.filter(([, f]) => f.kind === 'mono' || f.kind === 'pixel').map(([k]) => k);
     if (rnd() < (T.fontSwap ?? 0.9) && dispPool.length) fonts.display = sampleN(dispPool, Math.min(6, dispPool.length));
-    if (rnd() < 0.85 && serifPool.length) fonts.serif = sampleN(serifPool, Math.min(3, serifPool.length));
+    if (rnd() < 0.85 && serifPool.length) fonts.serif = sampleN(serifPool, Math.min(4, serifPool.length));
     if (rnd() < 0.85 && bodyPool.length) fonts.body = sampleN(bodyPool, Math.min(4, bodyPool.length));
     if (rnd() < 0.85 && monoPool.length) fonts.mono = sampleN(monoPool, Math.min(3, monoPool.length));
   } else {
     const faces = Object.entries(J.FONTS).filter(([k, f]) => !f.user && !['mono', 'pixel'].includes(f.kind) && (!J.randomOk || J.randomOk(project, 'font', k)));
-    const swapP = T && T.styles ? 0.25 : 0.4;
-    if (rnd() < swapP) fonts.display = pick(faces.filter(([k, f]) => f.weight >= 700 || f.kind === 'display' || f.kind === 'round'))[0];
-    if (rnd() < 0.25) fonts.serif = pick(faces.filter(([k, f]) => f.kind === 'mincho' || f.kind === 'brush'))[0];
+    const dispCands = faces.filter(([, f]) => f.artPool || f.weight >= 700 || f.kind === 'display' || f.kind === 'round' || f.kind === 'hand');
+    const serifCands = faces.filter(([, f]) => f.kind === 'mincho' || f.kind === 'brush' || f.kind === 'hand');
+    const bodyCands = faces.filter(([, f]) => f.kind === 'gothic' || f.kind === 'round' || f.kind === 'mincho');
+    const monoCands = Object.entries(J.FONTS).filter(([k, f]) => !f.user && f.kind === 'mono' && (!J.randomOk || J.randomOk(project, 'font', k)));
+    const swapP = T && T.styles ? 0.38 : 0.56;
+    if (rnd() < swapP && dispCands.length) fonts.display = pick(dispCands)[0];
+    if (rnd() < 0.42 && serifCands.length) fonts.serif = pick(serifCands)[0];
+    if (rnd() < 0.35 && bodyCands.length) fonts.body = pick(bodyCands)[0];
+    if (rnd() < 0.35 && monoCands.length) fonts.mono = pick(monoCands)[0];
     if (mood === 'chaos' && rnd() < 0.2) fonts.display = 'dot';
   }
   // colours: style palette most of the time (with scheme rotation for rich styles), fresh accent / ghost pair otherwise

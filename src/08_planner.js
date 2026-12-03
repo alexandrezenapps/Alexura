@@ -558,8 +558,8 @@ J.plan = (project, audio) => {
       let [inDur, outDur] = durs(enter, exit);
       let sch = schemeIdx;
       if (!U && nSchemes > 1 && k > 0 && rng.chance(0.12 * fx.bgSwitch)) sch = (schemeIdx + 1) % nSchemes;
-      let LD = J.LAYOUTS[layout];
-      let params = LD.plan(rng, { text: txt, n: nn, W: LW, H: LH, dur }, st);
+      let LD = J.LAYOUTS[layout] || J.LAYOUTS.center;
+      let params = LD && typeof LD.plan === 'function' ? (LD.plan(rng, { text: txt, n: nn, W: LW, H: LH, dur }, st) || {}) : {};
       let decor = Array.isArray(ov.decor) ? ov.decor.filter(id => J.DECOR[id]).map(id => decorParams(rng, id)) : pickDecor(rng, st, en, fx, layout, history);
       let treat = ov.treat && J.TREAT[ov.treat] ? ov.treat : pickTreat(rng, st, en, fx, LD, emph, history);
       if (UU) { decor = UU.decor(li, decor, { layout, kime, rng }); treat = UU.treat(li, treat, { kime, rng, LD }); }
@@ -594,7 +594,7 @@ J.plan = (project, audio) => {
       let techBgP = null;
       if (tech.layout && J.LAYOUTS[tech.layout] && !J.LAYOUTS[tech.layout].special) {
         layout = tech.layout; LD = J.LAYOUTS[layout];
-        try { params = LD.plan(J.rng(J.h(lineSeed, k, 91)), { text: txt, n: nn, W: LW, H: LH, dur }, st); } catch (e) {}
+        try { params = typeof LD.plan === 'function' ? (LD.plan(J.rng(J.h(lineSeed, k, 91)), { text: txt, n: nn, W: LW, H: LH, dur }, st) || {}) : {}; } catch (e) { params = {}; }
       }
       if (tech.enter && J.ENTER[tech.enter]) enter = tech.enter;
       if (tech.exit && J.EXIT[tech.exit]) exit = tech.exit;
@@ -862,8 +862,8 @@ function splitHalf(text, lang) {
 }
 const HEAD_BAD = /[、。，．,.!?！？…・ーっッゃゅょャュョぁぃぅぇぉァィゥェォをがはにでとのへもやよね」』）)]/;
 function splitCut(cut, halves, zones, st, dur, LS) {
-  const LD = J.LAYOUTS[cut.layout], seed = J.h(cut.seed, 23);
-  const planFor = (text, z) => LD.plan(J.rng(seed), { text, n: [...text.replace(/\s+/g, '')].length, W: z.w, H: z.h, dur }, st);
+  const LD = J.LAYOUTS[cut.layout] || J.LAYOUTS.center, seed = J.h(cut.seed, 23);
+  const planFor = (text, z) => (LD && typeof LD.plan === 'function') ? (LD.plan(J.rng(seed), { text, n: [...text.replace(/\s+/g, '')].length, W: z.w, H: z.h, dur }, st) || {}) : {};
   cut.text = halves[0]; cut.lineText = halves[0]; cut.words = J.chunkText(halves[0]); cut.zone = Object.assign({}, zones[0]);
   cut.params = LS && LS.params && LS.twinParams ? LS.params : planFor(halves[0], zones[0]);   // a locked line keeps its own
   const delay = Math.min(0.12, dur * 0.08);
@@ -1106,9 +1106,9 @@ J.previewPlan = (project, group, key) => {
     if (hold === 'still' && J.HOLD.breathe) hold = 'breathe';
     else if (hold === 'still' && J.HOLD.drift) hold = 'drift';
   }
-  const LD = J.LAYOUTS[layout];
+  const LD = J.LAYOUTS[layout] || J.LAYOUTS.center;
   let params = {};
-  try { params = LD.plan(rng, { text, n: nn, W, H, dur }, st) || {}; } catch (e) { params = {}; }
+  try { params = (LD && typeof LD.plan === 'function') ? (LD.plan(rng, { text, n: nn, W, H, dur }, st) || {}) : {}; } catch (e) { params = {}; }
   let inDur = enter === 'cut' ? 0.12 : 0.5;
   if (J.ENTER[enter] && J.ENTER[enter].inDur) try { inDur = J.ENTER[enter].inDur(dur, nn); } catch (e) {}
   let outDur = exit === 'cut' ? 0 : 0.5;

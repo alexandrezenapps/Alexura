@@ -373,7 +373,7 @@ document.documentElement.classList.add('fixed-ok');
 function fixedLayout() { return !!(FIXED_MQ && FIXED_MQ.matches) && document.documentElement.classList.contains('fixed-ok'); }
 function sizeViewport() {
   const vp = $('viewport'), c = $('view');
-  if (!vp || !c) return;
+  if (!vp || !c || !S.plan) return;
   const ar = S.plan.W / S.plan.H;
   let cssW = vp.clientWidth || 800, cssH = cssW / ar;
   // fixed workspace or full-screen karaoke: respect the viewport container height
@@ -401,7 +401,9 @@ function drawCenterGuide(ctx, k) {
   ctx.setLineDash([]); ctx.restore();
 }
 function draw() {
-  const c = $('view'), ctx = c.getContext('2d');
+  if (!S.plan || !S.renderer) return;
+  const c = $('view'), ctx = c && c.getContext ? c.getContext('2d') : null;
+  if (!ctx) return;
   const t0 = performance.now();
   S.renderer.frame(ctx, S.plan, S.t, { scale: c.width / S.plan.W, fast: S.playing && S.slow });
   if (S.plan.centerFree) drawCenterGuide(ctx, c.width / S.plan.W);
@@ -436,6 +438,7 @@ function tick(now) {
 }
 let lastTimeMsTxt = '', lastDurMsTxt = '';
 function updateTimeUI() {
+  if (!S.plan) return;
   const curStr = J.fmtTime(S.t), durStr = J.fmtTime(S.plan.duration);
   $('timeNow').textContent = curStr;
   $('timeDur').textContent = durStr;
@@ -4215,6 +4218,10 @@ const STYLE_CAT_META = [
   ['futuristic', { fr: 'Futuristic', en: 'Futuristic', ja: 'Futuristic' }],
   ['lifestyle', { fr: 'Lifestyle', en: 'Lifestyle', ja: 'Lifestyle' }],
   ['animation', { fr: 'Animation', en: 'Animation', ja: 'Animation' }],
+  ['cinema35', { fr: 'Cinéma 35mm', en: '35mm Cinema', ja: 'シネマ35mm', 'zh-Hans': '电影胶片', 'zh-Hant': '電影膠片', ko: '시네마 35mm' }],
+  ['fineart', { fr: 'Beaux-Arts', en: 'Fine Art', ja: 'ファインアート', 'zh-Hans': '美术馆', 'zh-Hant': '美術館', ko: '파인아트' }],
+  ['couture', { fr: 'Haute Couture', en: 'Editorial', ja: 'クチュール', 'zh-Hans': '高定杂志', 'zh-Hant': '高定雜誌', ko: '오트 쿠튀르' }],
+  ['kineticart', { fr: 'Cinétique 8K', en: 'Kinetic 8K', ja: 'キネティック8K', 'zh-Hans': '动态艺术', 'zh-Hant': '動態藝術', ko: '키네틱 8K' }],
 ];
 function styleMatchesCat(k, cat) {
   if (!cat || cat === 'all') return true;
@@ -4352,6 +4359,32 @@ function drawStyleThumbAccent(x, st, sc) {
     x.beginPath(); x.arc(24, 24, 4, 0, Math.PI * 2); x.arc(166, 28, 3, 0, Math.PI * 2); x.fill();
     x.fillStyle = sc.accent2 || sc.accent;
     x.beginPath(); x.arc(154, 78, 5, 0, Math.PI * 2); x.fill();
+  } else if (cat === 'cinema35') {
+    x.fillStyle = '#000000'; x.globalAlpha = 0.78;
+    x.fillRect(0, 0, 192, 12); x.fillRect(0, 96, 192, 12);
+    x.fillStyle = sc.accent; x.globalAlpha = 0.42;
+    for (let px = 8; px < 186; px += 14) { x.fillRect(px, 3, 6, 5); x.fillRect(px, 100, 6, 5); }
+    x.globalAlpha = 0.35;
+    const gr = x.createLinearGradient(0, 54, 192, 54);
+    gr.addColorStop(0, 'transparent'); gr.addColorStop(0.5, sc.accent); gr.addColorStop(1, 'transparent');
+    x.fillStyle = gr; x.fillRect(0, 52, 192, 4);
+  } else if (cat === 'fineart') {
+    x.strokeStyle = sc.accent; x.globalAlpha = 0.55; x.lineWidth = 1.4;
+    x.strokeRect(8, 8, 176, 92);
+    x.strokeStyle = sc.accent2 || sc.accent; x.globalAlpha = 0.35; x.lineWidth = 1;
+    x.strokeRect(13, 13, 166, 82);
+    x.fillStyle = sc.accent; x.globalAlpha = 0.65;
+    [[14, 14], [178, 14], [14, 94], [178, 94]].forEach(([px, py]) => { x.beginPath(); x.arc(px, py, 2.5, 0, Math.PI * 2); x.fill(); });
+  } else if (cat === 'couture') {
+    x.strokeStyle = sc.accent; x.globalAlpha = 0.5; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(16, 18); x.lineTo(176, 18); x.moveTo(16, 90); x.lineTo(176, 90); x.stroke();
+    x.strokeStyle = sc.accent2 || sc.fg; x.globalAlpha = 0.4;
+    x.beginPath(); x.arc(166, 28, 10, 0, Math.PI * 2); x.stroke();
+  } else if (cat === 'kineticart') {
+    x.strokeStyle = sc.accent; x.globalAlpha = 0.6; x.lineWidth = 1.5;
+    x.beginPath(); x.moveTo(16, 86); x.lineTo(44, 22); x.lineTo(62, 86); x.closePath(); x.stroke();
+    x.strokeStyle = sc.accent2 || sc.fg; x.globalAlpha = 0.55;
+    for (let r = 8; r <= 20; r += 6) { x.beginPath(); x.arc(162, 34, r, 0, Math.PI * 2); x.stroke(); }
   }
   x.restore();
 }
@@ -4405,7 +4438,7 @@ function drawStyleGrid() {
     drawStyleThumbAccent(x, st, sc);
     st.schemes.slice(1, 4).forEach((s2, i) => { x.fillStyle = s2.bg; x.fillRect(192 - 14 * (i + 1), 0, 14, 10); });
     const f = (st.fonts && st.fonts.display && st.fonts.display[0]) || 'gothic_black';
-    const glyph = st.cat === 'compositing' ? 'Aa' : st.cat === 'guofeng' ? '古風' : '字面';
+    const glyph = ['compositing', 'cinema35', 'fineart', 'couture', 'kineticart'].includes(st.cat) ? 'Aa' : st.cat === 'guofeng' ? '古風' : '字面';
     x.font = J.fontCSS(f, 44); x.textAlign = 'center'; x.textBaseline = 'middle';
     x.fillStyle = sc.ghostB; x.fillText(glyph, 96 - 3, 52 - 1);
     x.fillStyle = sc.ghostA; x.fillText(glyph, 96 + 3, 52 + 2);
@@ -7344,6 +7377,10 @@ function syncUI() {
 function syncThemeMeta() {
   const thId = J.THEMES[S.project.themeId] ? S.project.themeId : '';
   document.querySelectorAll('#easyPanel .theme-row').forEach(row => { row.dataset.theme = thId; });
+  document.querySelectorAll('#skillsThemeBar [data-skill-theme]').forEach(btn => {
+    const active = btn.getAttribute('data-skill-theme') === thId;
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
   const note = $('themeMetaNote'); if (!note) return;
   const lang = document.documentElement.lang || 'fr';
   if (!thId) {
@@ -9484,10 +9521,12 @@ function bind() {
   });
   syncMainStudioLabels();
   $('btnClearLyrics').addEventListener('click', clearLyrics);
+  const THEME_STYLE_CAT_MAP = { atelier35mm: 'cinema35', beauxarts: 'fineart', clairObscur: 'couture', cinetique8k: 'kineticart' };
   document.querySelectorAll('.themeSel').forEach(el => el.addEventListener('change', () => {
     S.project.themeId = J.THEMES[el.value] ? el.value : null;
-    if (S.project.themeId && STYLE_CAT_META.some(([c]) => c === S.project.themeId)) styleCatFilter = S.project.themeId;
-    else if (!S.project.themeId) styleCatFilter = 'all';
+    const mappedCat = S.project.themeId ? (THEME_STYLE_CAT_MAP[S.project.themeId] || S.project.themeId) : 'all';
+    if (S.project.themeId && STYLE_CAT_META.some(([c]) => c === mappedCat)) styleCatFilter = mappedCat;
+    else styleCatFilter = 'all';
     document.querySelectorAll('.themeSel').forEach(x => { x.value = el.value; });
     if (S.project.themeId && !S.exporting && !S.tap) omakase();
     else { syncThemeMeta(); drawStyleGrid(); flushSave(); }
@@ -13359,7 +13398,7 @@ function boot() {
   // Tour is accessible manually via the ? button (#btnTour), not auto-started
   let seen = false; try { seen = localStorage.getItem('jizura.tourDone') === '1'; } catch (e) {}
   // open on a representative frame (end of the first cut's entrance)
-  const c0 = S.plan.cuts.find(c => c.line >= 0);
+  const c0 = S.plan && Array.isArray(S.plan.cuts) ? S.plan.cuts.find(c => c.line >= 0) : null;
   if (c0) seek(c0.start + Math.min(c0.dur * 0.6, c0.inDur + 0.25));
   requestAnimationFrame(tick);
   // the song used last time (same name as the saved project's) comes back after a reload
@@ -13461,4 +13500,98 @@ if (skillsAdminBtn) {
     }
   });
 }
+
+function initSkillsThemeBridge() {
+  const bar = $('skillsThemeBar');
+  if (!bar) return;
+  const countEl = $('skillsThemeCount');
+  const proofEl = $('skillsThemeProof');
+  const openBtn = $('btnOpenSkillsFromTheme');
+  const lang = document.documentElement.lang || 'fr';
+  const THEME_CAT_MAP = { atelier35mm: 'cinema35', beauxarts: 'fineart', clairObscur: 'couture', cinetique8k: 'kineticart' };
+
+  async function refreshRegistrySummary() {
+    if (typeof fetch !== 'function' || !countEl) return;
+    try {
+      const res = await fetch('/api/skills');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !data.success) return;
+      const en = Number(data.enabledCount) || 0;
+      const tot = Number(data.totalCount) || 0;
+      countEl.textContent = lang === 'en' ? `${en}/${tot} active` : `${en}/${tot} actifs`;
+    } catch {}
+  }
+
+  async function loadRealSkillContext(task) {
+    if (typeof fetch !== 'function' || !proofEl) return;
+    proofEl.classList.remove('is-ok', 'is-warn');
+    proofEl.textContent = lang === 'en'
+      ? 'Reading matching SKILL.md files from disk…'
+      : 'Lecture réelle des fichiers SKILL.md depuis le disque…';
+    try {
+      const res = await fetch('/api/skills/load-context', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task, maxSkills: 5 }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || !data.success || !data.verification) throw new Error('Invalid response');
+      const v = data.verification;
+      const loaded = Array.isArray(data.loadedContexts) ? data.loadedContexts.filter(c => c && c.loaded) : [];
+      const totalBytes = loaded.reduce((acc, c) => acc + (Number(c.bytesRead) || 0), 0);
+      const names = loaded.map(c => c.title || c.name).slice(0, 3).join(' · ');
+      if (v.realFilesReadCount > 0) {
+        proofEl.classList.add('is-ok');
+        proofEl.textContent = lang === 'en'
+          ? `Loaded ${v.realFilesReadCount} disk file(s) (${totalBytes} B) · Skipped disabled: ${v.skippedDisabledCount} — ${names}`
+          : `${v.realFilesReadCount} fichier(s) lus (${totalBytes} o) · Ignorés désactivés : ${v.skippedDisabledCount} — ${names}`;
+      } else {
+        proofEl.classList.add('is-warn');
+        proofEl.textContent = lang === 'en'
+          ? `No SKILL.md loaded (${v.skippedDisabledCount} disabled, 0 simulated).`
+          : `Aucun SKILL.md chargé (${v.skippedDisabledCount} désactivés, 0 simulation).`;
+      }
+      refreshRegistrySummary();
+    } catch {
+      proofEl.classList.add('is-warn');
+      proofEl.textContent = lang === 'en'
+        ? 'Skills backend unavailable — creative theme draw still applied.'
+        : 'Serveur Skills indisponible — tirage créatif appliqué.';
+    }
+  }
+
+  if (openBtn) {
+    openBtn.addEventListener('click', () => {
+      if (window.AlexuraReactStudio && typeof window.AlexuraReactStudio.open === 'function') {
+        window.AlexuraReactStudio.open('skills');
+      } else {
+        toast('Interface Skills IA en cours de chargement…');
+      }
+    });
+  }
+
+  bar.querySelectorAll('[data-skill-theme]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const thId = btn.getAttribute('data-skill-theme') || '';
+      const task = btn.getAttribute('data-skill-task') || thId;
+      if (!J.THEMES[thId]) return;
+      S.project.themeId = thId;
+      const mappedCat = THEME_CAT_MAP[thId] || 'all';
+      if (STYLE_CAT_META.some(([c]) => c === mappedCat)) styleCatFilter = mappedCat;
+      document.querySelectorAll('.themeSel').forEach(x => { x.value = thId; });
+      if (!S.exporting && !S.tap) omakase();
+      else { syncThemeMeta(); drawStyleGrid(); flushSave(); }
+      loadRealSkillContext(task);
+    });
+  });
+
+  refreshRegistrySummary();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', refreshRegistrySummary);
+  }
+}
+
+initSkillsThemeBridge();
 })();
