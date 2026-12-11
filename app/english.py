@@ -120,6 +120,10 @@ BODY = {
     'Exporter les paroles': 'Export Lyrics',
     '<span id="lblQuickExportTrans">Trad.</span>': '<span id="lblQuickExportTrans">Trans.</span>',
     'タップで同期': 'Tap to sync', '6 ÉTAPES': '6 STEPS', '開始(秒)': 'Start (s)', '行の長さ': 'Line duration',
+    '⚡ Vocal ±3ms': '⚡ Vocal ±3ms', '🌊 Propager mon rythme': '🌊 Propagate my groove',
+    '🧭 Coach Master Skills': '🧭 Master Skills Coach',
+    '<span id="lblTapSubdiv">Grille</span>': '<span id="lblTapSubdiv">Grid</span>',
+    '1/1 Temps': '1/1 Beat', '1/2 Croches': '1/2 Eighth', '1/4 Rap / Flow': '1/4 Sixteenth / Rap',
     '拍にスナップ': 'Snap to beat', '手動タイミングを消す': 'Clear manual timing',
     '曲に合わせて、各行が始まる瞬間に': 'Press', 'かボタンを押してください。': 'or the button as each line starts.',
     '次:': 'Next:', '終了する': 'Finish', '行とカット': 'Lines and cuts',
@@ -214,6 +218,7 @@ BODY = {
     'Profil climatique et microclimat calculés selon la latitude, l’altitude et la pression locale.': 'Microclimate profile computed from exact coordinates, terrain elevation and local pressure.',
     '<strong id="wxHourlyTitle">Prévisions heure par heure (24h)</strong>': '<strong id="wxHourlyTitle">Hourly forecast (24h)</strong>',
     '<span id="wxHourlyMeta" class="muted mono">Temp. · Pluie · Vent</span>': '<span id="wxHourlyMeta" class="muted mono">Temp · Rain · Wind</span>',
+    'title="Aligner automatiquement les coupes / transitions sur le beat et la voix">✂ Coupes Beat+Voix</button>': 'title="Automatically align internal video cuts to beats and vocals">✂ Beat+Vocal Cuts</button>',
 }
 
 UI = {

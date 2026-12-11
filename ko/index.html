@@ -1201,6 +1201,20 @@ h3 {
   background: rgba(2, 6, 23, 0.34);
   border-color: rgba(191, 219, 254, 0.42);
 }
+#btnTap.is-high:not([aria-pressed="true"]) {
+  border-color: rgba(52, 211, 153, 0.44);
+  box-shadow: 0 3px 12px rgba(16, 185, 129, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+#btnTap.is-high:not([aria-pressed="true"]) .tap-btn-step {
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.38);
+}
+#btnTap.is-needs-sync:not([aria-pressed="true"]) .tap-btn-step {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.42);
+}
 
 .tapbox {
   border: 1px solid rgba(10, 132, 255, 0.35);
@@ -4440,11 +4454,57 @@ button.chip { cursor: pointer; }
 .tap-radar {
   display: block;
   width: 100%;
-  height: 68px;
+  height: 76px;
   border-radius: 10px;
   background: #07090f;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.24);
   box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+  cursor: crosshair;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.tap-radar:hover {
+  border-color: rgba(125, 211, 252, 0.48);
+}
+.tap-radar:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+
+.tap-skills-advice {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 184, 76, 0.34);
+  background: rgba(15, 23, 42, 0.85);
+  display: grid;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+.tap-skills-advice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tap-skills-advice-head strong {
+  font-size: 11px;
+  color: #fde68a;
+}
+.tap-skills-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tap-skills-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  background: rgba(14, 165, 233, 0.14);
+  color: #bae6fd;
 }
 
 .tap-coord-strip {
@@ -4827,6 +4887,10 @@ button.exp-cancel:hover {
   #btnVocalSync,
   #btnVocalSync .ai-btn-ico,
   #btnTap,
+  .tap-beat-dot,
+  .tap-step-track i,
+  .tap-step-btn,
+  .tap-radar,
   #btnTerms,
   #btnTerms .terms-btn-ico,
   button.omakase {
@@ -7255,13 +7319,15 @@ label.file:focus-within {
                 <span id="tapRefineBounds" class="mono tap-mini-tag muted">00:00.000 → 00:00.000</span>
                 <div class="tap-nudge-group">
                   <button type="button" id="tapShiftEarly50" class="ghost small" title="Avancer de 50 ms">-50ms</button>
-                  <button type="button" id="tapShiftEarly10" class="ghost small" title="Avancer de 10 ms">-10ms</button>
-                  <button type="button" id="tapShiftLate10" class="ghost small" title="Retarder de 10 ms">+10ms</button>
+                  <button type="button" id="tapShiftEarly10" class="ghost small" title="Avancer de 10 ms [">-10ms</button>
+                  <button type="button" id="tapShiftLate10" class="ghost small" title="Retarder de 10 ms ]">+10ms</button>
                   <button type="button" id="tapShiftLate50" class="ghost small" title="Retarder de 50 ms">+50ms</button>
+                  <button type="button" id="tapSnapPeakBtn" class="ghost small" title="Caler le début de phrase sur l'attaque vocale parabolique (±3 ms)">⚡ Vocal ±3ms</button>
                   <button type="button" id="tapSnapTailBtn" class="ghost small" title="Aligner automatiquement la fin de phrase sur la chute vocale">⏹ Fin voix</button>
+                  <button type="button" id="tapSnapCutsBtn" class="ghost small" title="Aligner automatiquement les coupes / transitions sur le beat et la voix">✂ Coupes Beat+Voix</button>
                 </div>
               </div>
-              <div id="tapRefineHint" class="tap-moment-summary muted">Ajustez au dixième de centième (±10/25/50 ms), bouclez la phrase ou alignez début et fin sur la voix.</div>
+              <div id="tapRefineHint" class="tap-moment-summary muted">Ajustez au centième (±10/50 ms ou touches [ / ]), bouclez la phrase ou calez début/fin sur la voix.</div>
             </div>
             <div id="tapPaneValidate" class="tap-pane" data-tap-pane="6" hidden>
               <div class="tap-pane-head">
@@ -7276,10 +7342,13 @@ label.file:focus-within {
               </div>
               <div id="tapAuditChronoSteps" class="tap-moment-summary mono muted"></div>
               <div class="tap-pane-actions">
+                <button type="button" id="tapPropagateGrooveBtn" class="ghost small" title="Appliquer le rythme et la cadence de vos taps aux phrases suivantes">🌊 Propager mon rythme</button>
                 <button type="button" id="tapOptimizeAllBtn" class="ghost small">⚡ Optimiser toute la chanson (Voix + Beat)</button>
+                <button type="button" id="tapSkillsCoachBtn" class="ghost small" title="Consulter l'audit Master Skills Audio, Vidéo &amp; Performance en direct">🧭 Coach Master Skills</button>
                 <button type="button" id="tapJumpWeakestBtn" class="ghost small">↗ Revoir la phrase à améliorer</button>
                 <button type="button" id="tapResetSessionBtn" class="ghost small">↺ Réinitialiser taps</button>
               </div>
+              <div id="tapSkillsAdvice" class="tap-skills-advice" hidden aria-live="polite"></div>
             </div>
           </div>
           <div class="tap-meter-row">
@@ -7288,7 +7357,7 @@ label.file:focus-within {
             <span id="tapSnapNote" class="tap-snap-note mono muted">—</span>
             <span id="tapCoordBadge" class="tap-coord-badge mono muted">Précision : —</span>
           </div>
-          <canvas id="tapRadarCanvas" class="tap-radar" width="520" height="82" aria-label="Radar de coordination vocale temps réel"></canvas>
+          <canvas id="tapRadarCanvas" class="tap-radar" width="520" height="82" tabindex="0" aria-label="Radar de coordination vocale interactif" title="Cliquer : déplacer la lecture · Shift+Clic / Double-clic : caler la phrase à cet instant"></canvas>
           <div class="tap-stage">
             <div id="tapPrevLine" class="tap-prev muted"></div>
             <div class="next tap-cur-row"><b id="tapLine">—</b><b id="tapCountNum" class="tap-count" hidden></b></div>
@@ -7309,6 +7378,7 @@ label.file:focus-within {
             <label><span id="lblTapMode">Mode</span> <select id="tapMode" aria-label="Mode de synchro au tap"><option value="line">Phrase / Ligne</option><option value="word">Mot par mot (Précis)</option><option value="cut">Phrases + Coupes [Tab]</option></select></label>
             <label><span id="lblTapRate">Vitesse</span> <select id="tapRate" aria-label="Vitesse de lecture"><option value="1">1×</option><option value="0.85">0.85×</option><option value="0.75">0.75×</option><option value="0.5">0.5×</option></select></label>
             <label><span id="lblTapSnap">Calage</span> <select id="tapSnapMode" aria-label="Accroche de précision"><option value="mix">Fusion Voix + Beat (Optimal)</option><option value="vocal">Attaque vocale (±90ms)</option><option value="beat">Grille rythmique (BPM)</option><option value="free">Libre (ms exact)</option></select></label>
+            <label><span id="lblTapSubdiv">Grille</span> <select id="tapBeatSubdiv" aria-label="Subdivision rythmique"><option value="1">1/1 Temps</option><option value="2">1/2 Croches</option><option value="4">1/4 Rap / Flow</option></select></label>
             <label><span id="lblTapLatency">Latence</span> <select id="tapLatency" aria-label="Compensation de latence humaine"><option value="auto">Auto-calibré (Voix)</option><option value="0">0 ms</option><option value="45">-45 ms</option><option value="75">-75 ms</option><option value="110">-110 ms</option><option value="-30">+30 ms (anticipation)</option></select></label>
             <label class="tap-chk"><input type="checkbox" id="tapAutoMicro" checked> <span id="lblTapAutoMicro">Micro-calage mots (Voix)</span></label>
             <label class="tap-chk"><input type="checkbox" id="tapHoldEnd"> <span id="lblTapHoldEnd">Maintenir = Fin [E]</span></label>
@@ -16306,7 +16376,8 @@ J.alignWordsAcoustic = (analysis, text, tStart, tEnd, lang, speaker = 'Lead', re
   }
   localVals.sort((a, b) => a - b);
   const p20 = localVals[Math.floor(localVals.length * 0.2)] || 1e-4;
-  const silenceThr = Math.max(p20 * 1.35, maxE * 0.16, 1e-4);
+  // Cap threshold strictly below vocal sustain plateau so compressed/loud choruses aren't clipped
+  const silenceThr = Math.min(maxE * 0.38, Math.max(p20 * 1.25, maxE * 0.14, 1e-4));
 
   let activeStartF = fStart;
   let activeEndF = fEnd;
@@ -16690,6 +16761,24 @@ J.alignLinesToVocals = (analysis, lines) => {
   return lineTimes;
 };
 
+/* Sub-frame parabolic vertex interpolation around discrete 100Hz peak (~2-3ms precision) */
+J.refinePeakParabolic100 = (arr, frameIdx, rate = 100) => {
+  const f = Math.max(0, Math.min((arr && arr.length ? arr.length - 1 : 0), frameIdx | 0));
+  const fr = Number(rate) > 0 ? Number(rate) : 100;
+  if (!arr || arr.length < 3 || f <= 0 || f >= arr.length - 1) return +(f / fr).toFixed(3);
+  const y0 = Number(arr[f - 1]) || 0;
+  const y1 = Number(arr[f]) || 0;
+  const y2 = Number(arr[f + 1]) || 0;
+  let delta = 0;
+  if (y1 >= y0 && y1 >= y2) {
+    const denom = y0 - 2 * y1 + y2;
+    if (Math.abs(denom) > 1e-6) {
+      delta = J.clamp(0.5 * (y0 - y2) / denom, -0.48, 0.48);
+    }
+  }
+  return +Math.max(0, (f + delta) / fr).toFixed(3);
+};
+
 /* Find nearest genuine vocal/consonant attack transient around targetTime (±radiusSec)
    Used by Tap Studio Adaptive Latency Calibration, Vocal Coordination Radar, and live micro-snapping. */
 J.estimateVocalAttackNear = (analysis, targetTime, radiusSec = 0.22, minBound = 0, maxBound = Infinity) => {
@@ -16723,7 +16812,8 @@ J.estimateVocalAttackNear = (analysis, targetTime, radiusSec = 0.22, minBound = 
     if (score > bestScore) { bestScore = score; bestF = f; }
   }
   if (bestF >= 0 && att[bestF] > 0.025 && bestScore > 0.032) {
-    const atkT = +Math.max(minBound, Math.min(maxBound, bestF / fr)).toFixed(3);
+    const refined = J.refinePeakParabolic100(att, bestF, fr);
+    const atkT = +Math.max(minBound, Math.min(maxBound, refined)).toFixed(3);
     return {
       found: true,
       attackTime: atkT,
@@ -16928,7 +17018,8 @@ J.analyzeLineVocalCoordination = (analysis, words, lineStart = 0, lineEnd = 0) =
 };
 
 /* Two-Pass Vocal-to-Lyric Optimizer:
-   Pass 1 runs anchored 10ms Viterbi alignment; Pass 2 pulls residual >28ms unvalidated words onto clean nearby vocal transients + enforces zero-overlap. */
+   Pass 1 runs anchored 10ms Viterbi alignment; Pass 2 pulls residual >24ms unvalidated words onto parabolic sub-frame
+   vocal transients while respecting internal breath pauses and enforcing zero-overlap. */
 J.optimizeLineVocalCoordination = (analysis, words, lineStart, lineEnd, lang, defaultSpeaker = 'Lead') => {
   const pass1 = J.alignLineWordsAnchored(analysis, words, lineStart, lineEnd, lang, defaultSpeaker);
   if (!analysis || !(analysis.wordAttack100 && analysis.wordAttack100.length) || !pass1.length) {
@@ -16936,6 +17027,9 @@ J.optimizeLineVocalCoordination = (analysis, words, lineStart, lineEnd, lang, de
   }
   const sLine = Math.max(0, Number(lineStart) || 0);
   const eLine = Math.max(sLine + 0.08 * pass1.length, Number(lineEnd) || (pass1[pass1.length - 1].end || sLine + 1));
+  const env = analysis.vocalEnv100;
+  const vad = analysis.voicing100;
+  const fr = analysis.fineRate || 100;
 
   for (let i = 0; i < pass1.length; i++) {
     const cur = pass1[i];
@@ -16947,7 +17041,7 @@ J.optimizeLineVocalCoordination = (analysis, words, lineStart, lineEnd, lang, de
     if (hi - lo < 0.05) continue;
 
     const atk = J.estimateVocalAttackNear(analysis, cur.start, 0.14, lo, hi - 0.035);
-    if (atk.found && Math.abs(atk.driftMs) >= 28 && Math.abs(atk.driftMs) <= 150) {
+    if (atk.found && Math.abs(atk.driftMs) >= 22 && Math.abs(atk.driftMs) <= 155) {
       const snappedS = +J.clamp(atk.attackTime, prevEnd - 0.04, hi - 0.045).toFixed(3);
       if (i > 0 && pass1[i - 1].end > snappedS - 0.008) {
         if (pass1[i - 1].validated) continue;
@@ -16957,9 +17051,33 @@ J.optimizeLineVocalCoordination = (analysis, words, lineStart, lineEnd, lang, de
       const nextE = Math.min(nextStart, Math.max(snappedS + 0.05, cur.end));
       cur.start = snappedS;
       cur.end = +Math.max(snappedS + 0.04, nextE).toFixed(3);
-      cur.alignmentConfidence = +Math.min(0.96, Math.max(Number(cur.alignmentConfidence) || 0.78, 0.89 + 0.06 * atk.clarity)).toFixed(3);
+      cur.alignmentConfidence = +Math.min(0.97, Math.max(Number(cur.alignmentConfidence) || 0.78, 0.90 + 0.06 * atk.clarity)).toFixed(3);
       cur.flags = (cur.flags || []).filter(f => f !== 'uncertain_boundary');
       cur.chars = J.buildCharTimings(cur.text, cur.start, cur.end, analysis);
+    }
+
+    // Trim long internal breath/silence tails before a clean pause so karaoke fill rests naturally between clauses
+    if (env && env.length && cur.end - cur.start >= 0.34) {
+      const fS = Math.max(0, Math.round((cur.start + 0.12) * fr));
+      const fE = Math.min(env.length - 1, Math.round(cur.end * fr));
+      let quietRun = 0, quietStartF = -1;
+      for (let f = fS; f <= fE; f++) {
+        const silent = env[f] < 0.012 && (!vad || vad[f] < 0.18);
+        if (silent) {
+          if (quietRun === 0) quietStartF = f;
+          quietRun++;
+        } else {
+          quietRun = 0;
+          quietStartF = -1;
+        }
+      }
+      if (quietRun >= 10 && quietStartF > fS) {
+        const trimmedEnd = +Math.max(cur.start + 0.10, (quietStartF / fr) + 0.02).toFixed(3);
+        if (trimmedEnd < cur.end - 0.06) {
+          cur.end = trimmedEnd;
+          cur.chars = J.buildCharTimings(cur.text, cur.start, cur.end, analysis);
+        }
+      }
     }
   }
   return pass1;
@@ -17022,8 +17140,37 @@ J.getMomentCoordinationSnapshot = (analysis, lineObj, activeWord, t) => {
   };
 };
 
+/* Beat Subdivision Helper (1 = quarter beat, 2 = eighth note / half-beat, 4 = sixteenth note) */
+J.buildBeatSubdivisionGrid = (beats, subdiv = 1) => {
+  const base = Array.isArray(beats) ? beats : [];
+  const sub = subdiv === 4 ? 4 : (subdiv === 2 ? 2 : 1);
+  if (sub === 1 || base.length < 2) {
+    return base.map((t, idx) => ({ time: Number(t) || 0, isPrimary: true, isDownbeat: idx % 4 === 0, beatIdx: idx }));
+  }
+  const out = [];
+  for (let i = 0; i < base.length; i++) {
+    const b0 = Number(base[i]) || 0;
+    out.push({ time: +b0.toFixed(3), isPrimary: true, isDownbeat: i % 4 === 0, beatIdx: i });
+    if (i + 1 < base.length) {
+      const b1 = Number(base[i + 1]) || b0;
+      const span = b1 - b0;
+      if (span >= 0.16 && span <= 2.4) {
+        for (let k = 1; k < sub; k++) {
+          out.push({
+            time: +(b0 + (span * k) / sub).toFixed(3),
+            isPrimary: false,
+            isDownbeat: false,
+            beatIdx: i + k / sub,
+          });
+        }
+      }
+    }
+  }
+  return out;
+};
+
 /* Music + Lyrics Best-Moment Convergence Engine:
-   Blends vocal attack transients, sustained harmonic voicing, and musical beat grid
+   Blends parabolic sub-frame vocal attack transients, sustained harmonic voicing, and musical beat/subdivision grid
    to pinpoint the strongest entry/anchor timestamps around a lyric line. */
 J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}) => {
   const duration = Number(analysis && analysis.duration) || Number(options.duration) || 0;
@@ -17032,9 +17179,11 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
   const vad = analysis && analysis.voicing100;
   const con = analysis && analysis.consonantFlux100;
   const fr = (analysis && (analysis.vocalEnv100 ? analysis.fineRate : analysis.energyRate)) || 100;
-  const beatArr = Array.isArray(beats) && beats.length
+  const rawBeats = Array.isArray(beats) && beats.length
     ? beats
     : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
+  const subdiv = options.subdiv === 4 ? 4 : (options.subdiv === 2 ? 2 : 1);
+  const grid = J.buildBeatSubdivisionGrid(rawBeats, subdiv);
 
   const anchor = Number.isFinite(Number(options.centerTime))
     ? Number(options.centerTime)
@@ -17050,20 +17199,29 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
   const maxResults = Math.max(1, Math.min(6, Number(options.limit) || 3));
 
   const nearestBeatInfo = (sec) => {
-    if (!beatArr.length) return { beatTime: null, distMs: 999, beatScore: 0 };
-    let lo = 0, hi = beatArr.length - 1;
+    if (!grid.length) return { beatTime: null, distMs: 999, beatScore: 0, isDownbeat: false, isPrimary: true };
+    let lo = 0, hi = grid.length - 1;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (beatArr[mid] < sec) lo = mid + 1; else hi = mid;
+      if (grid[mid].time < sec) lo = mid + 1; else hi = mid;
     }
-    let bestD = Infinity, bestB = beatArr[lo];
-    for (let k = Math.max(0, lo - 1); k <= Math.min(beatArr.length - 1, lo + 1); k++) {
-      const d = Math.abs(beatArr[k] - sec);
-      if (d < bestD) { bestD = d; bestB = beatArr[k]; }
+    let bestD = Infinity, bestNode = grid[lo];
+    for (let k = Math.max(0, lo - 1); k <= Math.min(grid.length - 1, lo + 1); k++) {
+      const d = Math.abs(grid[k].time - sec);
+      if (d < bestD) { bestD = d; bestNode = grid[k]; }
     }
     const distMs = Math.round(bestD * 1000);
-    const beatScore = bestD <= 0.14 ? Math.max(0, 1 - bestD / 0.14) : 0;
-    return { beatTime: +bestB.toFixed(3), distMs, beatScore };
+    const tol = bestNode.isPrimary ? 0.14 : 0.085;
+    let beatScore = bestD <= tol ? Math.max(0, 1 - bestD / tol) : 0;
+    if (!bestNode.isPrimary) beatScore *= 0.88;
+    else if (bestNode.isDownbeat) beatScore = Math.min(1, beatScore * 1.06);
+    return {
+      beatTime: +bestNode.time.toFixed(3),
+      distMs,
+      beatScore,
+      isDownbeat: Boolean(bestNode.isDownbeat),
+      isPrimary: Boolean(bestNode.isPrimary),
+    };
   };
 
   const candidates = [];
@@ -17078,15 +17236,13 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
     // Evaluate every 20ms step to detect vocal attack peaks + sustained follow-through
     const step = Math.max(1, Math.round(fr / 50));
     for (let f = idx0; f <= idx1; f += step) {
-      const sec = f / fr;
-      // Local peak attack in +/- 30ms neighborhood
       const p0 = Math.max(idx0, f - Math.round(0.03 * fr));
       const p1 = Math.min(idx1, f + Math.round(0.03 * fr));
       let peakF = f, peakA = att[f];
       for (let p = p0; p <= p1; p++) {
         if (att[p] > peakA) { peakA = att[p]; peakF = p; }
       }
-      const peakSec = peakF / fr;
+      const peakSec = J.refinePeakParabolic100(att, peakF, fr);
       if (peakSec < minBound || peakSec > maxBound) continue;
 
       // Sustain energy over next 180ms confirms real singing rather than transient click
@@ -17106,13 +17262,13 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
       const bInfo = nearestBeatInfo(peakSec);
       const anchorProximity = Math.max(0, 1 - Math.min(1, Math.abs(peakSec - anchor) / 2.2));
       const beatDistMs = bInfo.distMs;
-      const hasBeatLock = beatDistMs <= 75;
+      const hasBeatLock = beatDistMs <= (bInfo.isPrimary ? 75 : 52);
       const hasStrongVocal = peakA >= 0.10 && sustainEnv >= 0.22;
 
       if (!hasStrongVocal && bInfo.beatScore < 0.72) continue;
 
-      // Convergence bonus when vocal onset and musical beat land together
-      const fusionBonus = (hasBeatLock && hasStrongVocal) ? 0.18 : 0;
+      const downbeatBoost = (hasBeatLock && bInfo.isDownbeat && hasStrongVocal) ? 0.04 : 0;
+      const fusionBonus = (hasBeatLock && hasStrongVocal) ? (0.18 + downbeatBoost) : 0;
       const total = Math.min(
         0.99,
         0.54 * vocalScore + 0.28 * bInfo.beatScore + 0.10 * anchorProximity + fusionBonus,
@@ -17127,6 +17283,7 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
         score: Math.round(total * 100),
         kind,
         converged: kind === 'fusion',
+        isDownbeat: bInfo.isDownbeat,
         beatTime: bInfo.beatTime,
         beatDistMs,
         attackStrength: +peakA.toFixed(3),
@@ -17138,11 +17295,13 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
     }
   }
 
-  // Always include nearest musical beat candidates if few acoustic peaks were found
-  if (beatArr.length) {
-    for (let i = 0; i < beatArr.length; i++) {
-      const b = beatArr[i];
+  // Include grid beat / subdivision candidates when acoustic peaks are sparse or music-led
+  if (grid.length) {
+    for (let i = 0; i < grid.length; i++) {
+      const node = grid[i];
+      const b = node.time;
       if (b < minBound || b > maxBound) continue;
+      if (!node.isPrimary && candidates.length >= 2) continue;
       const anchorProx = Math.max(0, 1 - Math.min(1, Math.abs(b - anchor) / 2.2));
       let envAtB = 0.25, attAtB = 0;
       if (hasAcoustic) {
@@ -17150,18 +17309,20 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
         envAtB = Math.min(1, (env[bf] || 0) * 2.5);
         attAtB = att[bf] || 0;
       }
-      const bScore = Math.min(0.95, 0.50 + 0.26 * envAtB + 0.12 * attAtB + 0.12 * anchorProx);
+      const primaryBias = node.isPrimary ? (node.isDownbeat ? 0.03 : 0) : -0.08;
+      const bScore = Math.min(0.95, 0.50 + primaryBias + 0.26 * envAtB + 0.12 * attAtB + 0.12 * anchorProx);
       candidates.push({
         time: +b.toFixed(3),
         score: Math.round(bScore * 100),
         kind: (attAtB >= 0.12 && envAtB >= 0.25) ? 'fusion' : 'beat',
         converged: attAtB >= 0.12 && envAtB >= 0.25,
+        isDownbeat: node.isDownbeat,
         beatTime: +b.toFixed(3),
         beatDistMs: 0,
         attackStrength: +attAtB.toFixed(3),
         vocalPresence: +envAtB.toFixed(2),
         vocalAttackPct: Math.round(Math.min(1, attAtB / 0.85) * 100),
-        beatMatchPct: 100,
+        beatMatchPct: node.isPrimary ? 100 : 88,
         sustainPct: Math.round(envAtB * 100),
       });
     }
@@ -17181,6 +17342,7 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
       score: 62,
       kind: 'anchor',
       converged: false,
+      isDownbeat: false,
       beatTime: null,
       beatDistMs: 999,
       attackStrength: 0,
@@ -17192,57 +17354,118 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
     best: deduped[0] || null,
     candidates: deduped,
     hasAudio: hasAcoustic,
-    hasBeats: beatArr.length > 0,
+    hasBeats: rawBeats.length > 0,
+    subdiv,
   };
 };
 
-/* Real-time upcoming optimal convergence window relative to playhead t */
-J.getNextOptimalMoment = (analysis, beats, t, targetTime = null, lookAhead = 2.4) => {
-  const now = Number(t) || 0;
-  const att = analysis && (analysis.wordAttack100 || analysis.vocalOnset);
-  const env = analysis && (analysis.vocalEnv100 || analysis.vocalEnergy);
-  const fr = (analysis && (analysis.vocalEnv100 ? analysis.fineRate : analysis.energyRate)) || 100;
+/* Precomputed whole-track convergence peak index cached on analysis object for O(log N) 60fps radar */
+J.getOptimalPeakCache = (analysis, beats = null, subdiv = 1) => {
   const beatArr = Array.isArray(beats) && beats.length
     ? beats
     : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
-  const loT = Math.max(0, now - 0.08);
-  const hiT = now + Math.max(0.5, lookAhead);
+  const att = analysis && (analysis.wordAttack100 || analysis.vocalOnset);
+  const env = analysis && (analysis.vocalEnv100 || analysis.vocalEnergy);
+  const fr = (analysis && (analysis.vocalEnv100 ? analysis.fineRate : analysis.energyRate)) || 100;
+  const sub = subdiv === 4 ? 4 : (subdiv === 2 ? 2 : 1);
+  const sig = `${att ? att.length : 0}:${env ? env.length : 0}:${beatArr.length}:${sub}:${Math.round(fr)}`;
+  if (analysis && analysis._optPeakCache && analysis._optPeakCache.sig === sig) {
+    return analysis._optPeakCache.peaks;
+  }
 
+  const grid = J.buildBeatSubdivisionGrid(beatArr, sub);
   const peaks = [];
+  let gi = 0;
+
   if (att && att.length && fr > 0) {
-    const f0 = Math.max(0, Math.floor(loT * fr));
-    const f1 = Math.min(att.length - 1, Math.ceil(hiT * fr));
     const step = Math.max(1, Math.round(fr / 50));
-    for (let f = f0; f <= f1; f += step) {
+    for (let f = 0; f < att.length; f += step) {
       if (att[f] < 0.12) continue;
-      const ft = f / fr;
-      // Check nearest beat within 65ms
-      let nearBeat = false;
-      for (let bi = 0; bi < beatArr.length; bi++) {
-        const b = beatArr[bi];
-        if (b < ft - 0.08) continue;
-        if (b > ft + 0.08) break;
-        nearBeat = true; break;
+      // Local peak refinement over ±1 frame + parabolic sub-frame vertex
+      let bestF = f;
+      if (f > 0 && att[f - 1] > att[bestF]) bestF = f - 1;
+      if (f + 1 < att.length && att[f + 1] > att[bestF]) bestF = f + 1;
+      const ft = J.refinePeakParabolic100(att, bestF, fr);
+
+      while (gi < grid.length && grid[gi].time < ft - 0.08) gi++;
+      let nearBeat = false, isDownbeat = false;
+      for (let k = Math.max(0, gi - 1); k < grid.length && grid[k].time <= ft + 0.08; k++) {
+        if (Math.abs(grid[k].time - ft) <= (grid[k].isPrimary ? 0.07 : 0.05)) {
+          nearBeat = true;
+          if (grid[k].isDownbeat) isDownbeat = true;
+        }
       }
-      const eVal = env ? Math.min(1, (env[f] || 0) * 3) : 0.5;
-      const sc = Math.round(Math.min(99, (0.58 * att[f] + 0.22 * eVal + (nearBeat ? 0.24 : 0)) * 100));
-      if (!peaks.some(p => Math.abs(p.time - ft) < 0.16)) {
+      const eVal = env ? Math.min(1, (env[bestF] || 0) * 3) : 0.5;
+      const sc = Math.round(Math.min(99, (0.58 * att[bestF] + 0.22 * eVal + (nearBeat ? (isDownbeat ? 0.26 : 0.22) : 0)) * 100));
+      if (!peaks.length || ft - peaks[peaks.length - 1].time >= 0.16) {
         peaks.push({
-          time: +ft.toFixed(3),
+          time: ft,
           score: sc,
           converged: nearBeat,
+          isDownbeat,
           kind: nearBeat ? 'fusion' : 'vocal',
         });
+      } else if (sc > peaks[peaks.length - 1].score) {
+        peaks[peaks.length - 1] = {
+          time: ft,
+          score: sc,
+          converged: nearBeat,
+          isDownbeat,
+          kind: nearBeat ? 'fusion' : 'vocal',
+        };
       }
     }
   }
-  if (!peaks.length && beatArr.length) {
-    for (let bi = 0; bi < beatArr.length; bi++) {
-      const b = beatArr[bi];
-      if (b < loT) continue;
-      if (b > hiT) break;
-      peaks.push({ time: +b.toFixed(3), score: 74, converged: false, kind: 'beat' });
+
+  if (grid.length) {
+    // Merge grid markers only when not covered by nearby acoustic peaks
+    for (let i = 0; i < grid.length; i++) {
+      const g = grid[i];
+      if (!g.isPrimary && peaks.length) continue;
+      let hasClose = false;
+      // Binary search around g.time
+      let lo = 0, hi = peaks.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const dt = peaks[mid].time - g.time;
+        if (Math.abs(dt) < 0.14) { hasClose = true; break; }
+        if (dt < 0) lo = mid + 1; else hi = mid - 1;
+      }
+      if (!hasClose && (!peaks.length || !att || !att.length)) {
+        peaks.push({
+          time: g.time,
+          score: g.isDownbeat ? 78 : 74,
+          converged: false,
+          isDownbeat: g.isDownbeat,
+          kind: 'beat',
+        });
+      }
     }
+    peaks.sort((a, b) => a.time - b.time);
+  }
+
+  if (analysis) {
+    analysis._optPeakCache = { sig, peaks };
+  }
+  return peaks;
+};
+
+/* Real-time O(log N) upcoming optimal convergence window relative to playhead t */
+J.getNextOptimalMoment = (analysis, beats, t, targetTime = null, lookAhead = 2.4, subdiv = 1) => {
+  const now = Number(t) || 0;
+  const loT = Math.max(0, now - 0.08);
+  const hiT = now + Math.max(0.5, lookAhead);
+  const allPeaks = J.getOptimalPeakCache(analysis, beats, subdiv);
+
+  // Binary search first index >= loT
+  let lo = 0, hi = allPeaks.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (allPeaks[mid].time < loT) lo = mid + 1; else hi = mid;
+  }
+  const peaks = [];
+  for (let i = lo; i < allPeaks.length && allPeaks[i].time <= hiT; i++) {
+    peaks.push(allPeaks[i]);
   }
 
   let next = null;
@@ -17253,21 +17476,22 @@ J.getNextOptimalMoment = (analysis, beats, t, targetTime = null, lookAhead = 2.4
       deltaSec: +(targetTime - now).toFixed(3),
       score: matchPeak ? Math.max(82, matchPeak.score) : 80,
       converged: Boolean(matchPeak && matchPeak.converged),
+      isDownbeat: Boolean(matchPeak && matchPeak.isDownbeat),
       kind: matchPeak ? matchPeak.kind : 'target',
     };
   } else if (peaks.length) {
-    const future = peaks.filter(p => p.time >= now - 0.06).sort((a, b) => a.time - b.time);
-    const chosen = future[0] || peaks[0];
+    const chosen = peaks.find(p => p.time >= now - 0.06) || peaks[0];
     next = {
       time: chosen.time,
       deltaSec: +(chosen.time - now).toFixed(3),
       score: chosen.score,
       converged: chosen.converged,
+      isDownbeat: Boolean(chosen.isDownbeat),
       kind: chosen.kind,
     };
   }
 
-  return { next, markers: peaks.slice(0, 12) };
+  return { next, markers: peaks.slice(0, 14) };
 };
 
 /* Whole-song Music + Lyrics Coordination Audit (Step 6 Validation summary) */
@@ -17338,7 +17562,7 @@ J.evaluateSongCoordination = (analysis, beats, lines = []) => {
 };
 
 /* Snap untimed (or optionally all unlocked) lyric lines onto their highest-scoring Voice+Beat convergence anchors monotonically */
-J.autoAnchorAllLinesOptimal = (analysis, beats, lines = [], existingLineTimes = {}, overwriteExisting = false) => {
+J.autoAnchorAllLinesOptimal = (analysis, beats, lines = [], existingLineTimes = {}, overwriteExisting = false, subdiv = 1) => {
   const out = Object.assign({}, existingLineTimes || {});
   if (!Array.isArray(lines) || !lines.length) return { lineTimes: out, anchoredCount: 0, avgScore: 0 };
   let prevAnchor = 0;
@@ -17365,6 +17589,7 @@ J.autoAnchorAllLinesOptimal = (analysis, beats, lines = [], existingLineTimes = 
       minBound: minB,
       maxBound: maxB,
       limit: 1,
+      subdiv,
     });
     if (found && found.best && found.best.score >= 55) {
       out[i] = found.best.time;
@@ -17379,6 +17604,242 @@ J.autoAnchorAllLinesOptimal = (analysis, beats, lines = [], existingLineTimes = 
     lineTimes: out,
     anchoredCount,
     avgScore: anchoredCount ? Math.round(scoreSum / anchoredCount) : 0,
+  };
+};
+
+/* Tap-Driven Rhythmic Groove Propagator:
+   Learns user rhythmic offset & cadence from >= 1 live taps relative to beats/baseline lines,
+   and projects monotonic Voice+Beat synchronized entries onto subsequent untapped lines. */
+J.propagateGrooveFromTaps = (analysis, beats, lines = [], doneTaps = [], existingLineTimes = {}, options = {}) => {
+  const out = Object.assign({}, existingLineTimes || {});
+  if (!Array.isArray(lines) || !lines.length) {
+    return { lineTimes: out, propagatedCount: 0, grooveOffsetMs: 0, avgScore: 0 };
+  }
+  const beatArr = Array.isArray(beats) && beats.length
+    ? beats
+    : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
+  const grid = J.buildBeatSubdivisionGrid(beatArr, options.subdiv || 1);
+  const startFromLine = Math.max(0, Number(options.fromLine) || 0);
+
+  // Measure systematic offset between user's tapped timestamps and line baseline / nearest grid
+  const deltas = [];
+  let maxTappedLine = -1;
+  for (const d of (Array.isArray(doneTaps) ? doneTaps : [])) {
+    if (!d || d.kind === 'skip' || d.kind === 'cut') continue;
+    const li = d.kind === 'word' ? d.li : d.i;
+    if (!Number.isFinite(li) || li < 0 || li >= lines.length) continue;
+    if (li > maxTappedLine) maxTappedLine = li;
+    const tVal = out[li];
+    if (tVal == null || !grid.length) continue;
+    let bestD = Infinity, signedD = 0;
+    for (let g = 0; g < grid.length; g++) {
+      const diff = tVal - grid[g].time;
+      if (Math.abs(diff) < bestD) { bestD = Math.abs(diff); signedD = diff; }
+      if (grid[g].time > tVal + 0.3) break;
+    }
+    if (bestD <= 0.18) deltas.push(signedD);
+  }
+  deltas.sort((a, b) => a - b);
+  const medianOffset = deltas.length ? deltas[Math.floor(deltas.length / 2)] : 0;
+  const clampedOffset = J.clamp(medianOffset, -0.14, 0.14);
+
+  const anchorStartIdx = Math.max(startFromLine, maxTappedLine + 1);
+  let prevAnchor = 0;
+  for (let i = 0; i < anchorStartIdx && i < lines.length; i++) {
+    const tExisting = out[i] != null ? Number(out[i]) : Number(lines[i] && lines[i].start);
+    if (Number.isFinite(tExisting)) prevAnchor = Math.max(prevAnchor, tExisting + 0.15);
+  }
+
+  let propagatedCount = 0;
+  let scoreSum = 0;
+  for (let i = anchorStartIdx; i < lines.length; i++) {
+    const ln = lines[i];
+    if (!ln || ln.interlude) {
+      const baseInter = out[i] != null ? Number(out[i]) : Number(ln && ln.start);
+      if (Number.isFinite(baseInter)) prevAnchor = Math.max(prevAnchor, baseInter + 0.2);
+      continue;
+    }
+    const base = Number.isFinite(Number(ln.start)) ? Number(ln.start) : prevAnchor + 0.5;
+    const shiftedCenter = Math.max(prevAnchor + 0.14, base + clampedOffset);
+    const nextLn = i + 1 < lines.length ? lines[i + 1] : null;
+    const upperCap = nextLn && Number.isFinite(Number(nextLn.start))
+      ? Math.max(shiftedCenter + 0.35, Number(nextLn.start) - 0.10)
+      : shiftedCenter + 1.1;
+
+    if (analysis && (analysis.wordAttack100 || grid.length)) {
+      const found = J.findOptimalSyncMoments(analysis, beatArr, ln, {
+        centerTime: shiftedCenter,
+        minBound: Math.max(prevAnchor + 0.12, shiftedCenter - 0.42),
+        maxBound: Math.min(upperCap, shiftedCenter + 0.55),
+        limit: 1,
+        subdiv: options.subdiv || 1,
+      });
+      if (found && found.best) {
+        out[i] = +Math.max(prevAnchor + 0.12, found.best.time).toFixed(3);
+        prevAnchor = out[i] + 0.15;
+        scoreSum += found.best.score || 70;
+        propagatedCount++;
+        continue;
+      }
+    }
+    out[i] = +Math.max(prevAnchor + 0.12, shiftedCenter).toFixed(3);
+    prevAnchor = out[i] + 0.15;
+    scoreSum += 70;
+    propagatedCount++;
+  }
+
+  return {
+    lineTimes: out,
+    propagatedCount,
+    grooveOffsetMs: Math.round(clampedOffset * 1000),
+    avgScore: propagatedCount ? Math.round(scoreSum / propagatedCount) : 0,
+  };
+};
+
+/* Beat + Subdivision + Parabolic Vocal Word Coordinator:
+   First runs 2-pass vocal-to-lyric optimization, then locks stressed/initial unvalidated words onto nearby
+   Voice+Beat convergence nodes matching the user's rhythmic subdivision (1/1, 1/2, or 1/4) while enforcing
+   strict monotonicity and >=45ms word duration. */
+J.coordinatePhraseWordsPro = (analysis, beats, words, lineStart, lineEnd, lang, options = {}) => {
+  const spk = (options && options.speaker) || 'Lead';
+  const subdiv = (options && (options.subdiv === 4 || options.subdiv === 2)) ? options.subdiv : 1;
+  const coordinated = J.optimizeLineVocalCoordination(analysis, words, lineStart, lineEnd, lang, spk);
+  if (!Array.isArray(coordinated) || !coordinated.length) return coordinated;
+
+  const beatArr = Array.isArray(beats) && beats.length
+    ? beats
+    : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
+  if (!beatArr.length) return coordinated;
+
+  const grid = J.buildBeatSubdivisionGrid(beatArr, subdiv);
+  if (!grid.length) return coordinated;
+
+  const sLine = Math.max(0, Number(lineStart) || 0);
+  const eLine = Math.max(sLine + 0.08 * coordinated.length, Number(lineEnd) || coordinated[coordinated.length - 1].end || sLine + 1);
+  const att = analysis && analysis.wordAttack100;
+  const fr = (analysis && analysis.fineRate) || 100;
+  const baseBeatTol = subdiv >= 4 ? 0.045 : (subdiv === 2 ? 0.055 : 0.068);
+  const maxSearchTol = 0.115;
+
+  for (let i = 0; i < coordinated.length; i++) {
+    const w = coordinated[i];
+    if (!w || w.validated) continue;
+    const prevEnd = i > 0 ? coordinated[i - 1].end + 0.008 : sLine;
+    const nextStart = i + 1 < coordinated.length ? coordinated[i + 1].start - 0.008 : eLine;
+    const curStart = Number(w.start) || sLine;
+
+    // Find closest beat/subdivision node inside maxSearchTol
+    let lo = 0, hi = grid.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (grid[mid].time < curStart) lo = mid + 1; else hi = mid;
+    }
+    let bestNode = null, bestDist = Infinity;
+    for (let k = Math.max(0, lo - 1); k <= Math.min(grid.length - 1, lo + 1); k++) {
+      const d = Math.abs(grid[k].time - curStart);
+      if (d < bestDist) { bestDist = d; bestNode = grid[k]; }
+    }
+    if (!bestNode || bestDist > maxSearchTol) continue;
+
+    // Require either primary beat inside baseBeatTol OR strong vocal transient confirmation inside maxSearchTol
+    let hasVocalConfirm = (bestNode.isPrimary || bestNode.isDownbeat) && bestDist <= baseBeatTol;
+    let targetT = bestNode.time;
+    if (att && att.length && fr > 0) {
+      const bf = Math.max(0, Math.min(att.length - 1, Math.round(bestNode.time * fr)));
+      let peakF = bf, peakA = 0;
+      for (let f = Math.max(0, bf - 3); f <= Math.min(att.length - 1, bf + 3); f++) {
+        if (att[f] > peakA) { peakA = att[f]; peakF = f; }
+      }
+      if (peakA >= (bestDist <= baseBeatTol ? 0.08 : 0.25)) {
+        hasVocalConfirm = true;
+        const vPeak = J.refinePeakParabolic100(att, peakF, fr);
+        if (Math.abs(vPeak - bestNode.time) <= 0.03) {
+          targetT = 0.55 * bestNode.time + 0.45 * vPeak;
+        }
+      }
+    }
+    if (!hasVocalConfirm) continue;
+
+    const minAllowed = Math.max(sLine, prevEnd);
+    const maxAllowed = Math.min(nextStart - 0.045, w.end - 0.045);
+    if (maxAllowed <= minAllowed) continue;
+
+    const snappedS = +J.clamp(targetT, minAllowed, maxAllowed).toFixed(3);
+    if (Math.abs(snappedS - curStart) >= 0.008) {
+      w.start = snappedS;
+      w.end = +Math.max(snappedS + 0.045, w.end).toFixed(3);
+      w.alignmentConfidence = +Math.min(0.98, Math.max(Number(w.alignmentConfidence) || 0.82, 0.92)).toFixed(3);
+      w.chars = J.buildCharTimings(w.text, w.start, w.end, analysis);
+    }
+  }
+  return coordinated;
+};
+
+/* Auto Video-Cut Coordination on Music + Vocals:
+   Aligns internal multi-cut "/" transitions (cutTime[1..cutCount-1]) onto Voice+Beat convergence peaks
+   or phrase-proportional beat grid nodes inside a lyric line. */
+J.suggestCutTimesOnMusic = (analysis, beats, lineObj, cutCount = 2, subdiv = 1) => {
+  const nCuts = Math.max(1, Math.floor(Number(cutCount) || 1));
+  if (nCuts <= 1 || !lineObj) {
+    return { cutTime: {}, offsets: [], score: 0, alignedToBeats: false };
+  }
+  const lnStart = Math.max(0, Number(lineObj.start) || 0);
+  const lnEnd = Math.max(lnStart + 0.55, Number(lineObj.visEnd || lineObj.end) || lnStart + 2.2);
+  const span = lnEnd - lnStart;
+  const sub = subdiv === 4 ? 4 : (subdiv === 2 ? 2 : 1);
+  const beatArr = Array.isArray(beats) && beats.length
+    ? beats
+    : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
+  const minGap = Math.max(0.24, Math.min(0.45, span / (nCuts * 1.65)));
+
+  const cutTime = {};
+  const offsets = [];
+  let prevAbs = lnStart;
+  let scoreSum = 0;
+
+  for (let k = 1; k < nCuts; k++) {
+    const remainingCuts = nCuts - k;
+    const nominal = lnStart + (span * k) / nCuts;
+    const minB = prevAbs + minGap;
+    const maxB = lnEnd - remainingCuts * minGap;
+    if (maxB <= minB + 0.02) {
+      const fallbackAbs = +(minB).toFixed(3);
+      const off = +Math.max(0.18, fallbackAbs - lnStart).toFixed(3);
+      cutTime[k] = off;
+      offsets.push(off);
+      prevAbs = fallbackAbs;
+      scoreSum += 65;
+      continue;
+    }
+
+    let chosenAbs = nominal;
+    let sc = 72;
+    if (analysis || beatArr.length) {
+      const searchSpan = Math.min(0.65, Math.max(0.24, span / (nCuts * 1.4)));
+      const found = J.findOptimalSyncMoments(analysis, beatArr, lineObj, {
+        centerTime: nominal,
+        minBound: Math.max(minB, nominal - searchSpan),
+        maxBound: Math.min(maxB, nominal + searchSpan),
+        limit: 1,
+        subdiv: sub,
+      });
+      if (found && found.best) {
+        chosenAbs = J.clamp(found.best.time, minB, maxB);
+        sc = found.best.score || 78;
+      }
+    }
+    const off = +Math.max(0.18, chosenAbs - lnStart).toFixed(3);
+    cutTime[k] = off;
+    offsets.push(off);
+    prevAbs = chosenAbs;
+    scoreSum += sc;
+  }
+
+  return {
+    cutTime,
+    offsets,
+    score: offsets.length ? Math.round(scoreSum / offsets.length) : 0,
+    alignedToBeats: beatArr.length > 0,
   };
 };
 
@@ -85866,8 +86327,13 @@ function tapCopy() {
       presetClips: '🎬 Clip / Coupes',
       calibLatencyBtn: '⏱ Tester ma latence',
       calibHint: 'Recommandé : « Fusion Voix + Beat » unit l’attaque du chant et la grille rythmique.',
-      refineHint: 'Ajustez par pas de ±10 / ±50 ms, bouclez la phrase ou alignez début et fin sur la voix.',
+      refineHint: 'Ajustez au centième (±10/50 ms ou touches [ / ]), bouclez la phrase ou calez début/fin sur la voix.',
+      snapPeakBtn: '⚡ Vocal ±3ms',
       snapTailBtn: '⏹ Fin voix',
+      snapCutsBtn: '✂ Coupes Beat+Voix',
+      propagateGrooveBtn: '🌊 Propager mon rythme',
+      skillsCoachBtn: '🧭 Coach Master Skills',
+      radarTitle: 'Cliquer : déplacer la lecture · Shift+Clic / Double-clic : caler la phrase à cet instant',
       auditScoreLbl: 'Coordination',
       auditLinesLbl: 'Phrases calées',
       auditDriftLbl: 'Dérive moy.',
@@ -85889,6 +86355,10 @@ function tapCopy() {
       mCut: 'Phrases + Coupes [Tab]',
       rate: 'Vitesse',
       snap: 'Calage',
+      subdiv: 'Grille',
+      subdiv1: '1/1 Temps',
+      subdiv2: '1/2 Croches',
+      subdiv4: '1/4 Rap / Flow',
       sMix: 'Fusion Voix + Beat (Optimal)',
       sVocal: 'Attaque vocale (±90ms)',
       sBeat: 'Grille rythmique (BPM)',
@@ -85964,8 +86434,13 @@ function tapCopy() {
       presetClips: '🎬 Cuts & Clips',
       calibLatencyBtn: '⏱ Test Latency',
       calibHint: 'Recommended: “Voice + Beat Fusion” locks singing onsets onto the musical beat grid.',
-      refineHint: 'Nudge words by ±10 / ±50 ms, loop the current line, or snap start and end to vocal tails.',
+      refineHint: 'Nudge words by ±10 / ±50 ms (or [ / ] keys), loop line, or snap start and end to vocal formants.',
+      snapPeakBtn: '⚡ Vocal ±3ms',
       snapTailBtn: '⏹ Vocal End',
+      snapCutsBtn: '✂ Beat+Vocal Cuts',
+      propagateGrooveBtn: '🌊 Propagate my groove',
+      skillsCoachBtn: '🧭 Master Skills Coach',
+      radarTitle: 'Click: seek · Shift+Click or Double-click: snap active line to moment',
       auditScoreLbl: 'Coordination',
       auditLinesLbl: 'Lines synced',
       auditDriftLbl: 'Avg. drift',
@@ -85987,6 +86462,10 @@ function tapCopy() {
       mCut: 'Lines + Sub-Cuts [Tab]',
       rate: 'Speed',
       snap: 'Snap',
+      subdiv: 'Grid',
+      subdiv1: '1/1 Beat',
+      subdiv2: '1/2 Eighth',
+      subdiv4: '1/4 Sixteenth / Rap',
       sMix: 'Voice + Beat Fusion (Optimal)',
       sVocal: 'Vocal Onset (±90ms)',
       sBeat: 'Beat Grid (BPM)',
@@ -86062,8 +86541,13 @@ function tapCopy() {
       presetClips: '🎬 畫面卡點剪輯',
       calibLatencyBtn: '⏱ 測試點擊延遲',
       calibHint: '建議使用「人聲 + 節拍融合」將歌詞發音與音樂拍點精準合一。',
-      refineHint: '支援 ±10 / ±50ms 微調、單句循環試聽，並可자동對齊歌詞語尾。',
+      refineHint: '支援 ±10 / ±50ms 微調（或 [ / ] 鍵）、單句循環試聽，並可精準吸附起音與語尾。',
+      snapPeakBtn: '⚡ 人聲 ±3ms',
       snapTailBtn: '⏹ 對齊句尾',
+      snapCutsBtn: '✂ 聲拍切分鏡頭',
+      propagateGrooveBtn: '🌊 套用我的律動至後續',
+      skillsCoachBtn: '🧭 Master Skills 協調教練',
+      radarTitle: '點擊：移動播放位置 · Shift+點擊 / 雙擊：將本句對齊至此時刻',
       auditScoreLbl: '協調評分',
       auditLinesLbl: '已對齊句數',
       auditDriftLbl: '平均誤差',
@@ -86085,6 +86569,10 @@ function tapCopy() {
       mCut: '줄  + 切分鏡頭 [Tab]',
       rate: '速度',
       snap: '對齊',
+      subdiv: '網格',
+      subdiv1: '1/1 整拍',
+      subdiv2: '1/2 八分音符',
+      subdiv4: '1/4 十六分 / 說唱',
       sMix: '人聲 + 節拍融合 (最佳)',
       sVocal: '人聲起音 (±90ms)',
       sBeat: '節拍網格 (BPM)',
@@ -86159,8 +86647,13 @@ function tapCopy() {
     presetClips: '🎬 컷連動',
     calibLatencyBtn: '⏱ 遅延テスト',
     calibHint: '推奨：「声＋拍の融合」は歌い出しとビートの一致点へ자동吸着します。',
-    refineHint: '±10 / ±50ms単位の微調整や単줄 반복、語尾の자동吸着が可能です。',
+    refineHint: '±10 / ±50ms単位の微調整（[ / ]キー可）や単줄 반복、声頭 · 語尾への자동吸着が可能です。',
+    snapPeakBtn: '⚡ 声頭 ±3ms',
     snapTailBtn: '⏹ 語尾へ合わせる',
+    snapCutsBtn: '✂ 音＋声で컷調整',
+    propagateGrooveBtn: '🌊 自分のノリを後続へ展開',
+    skillsCoachBtn: '🧭 Master Skills 診断',
+    radarTitle: 'クリック：재생位置移動 · Shift+クリック / ダブルクリック：この時刻へ吸着',
     auditScoreLbl: '協調度',
     auditLinesLbl: '同期済み줄 ',
     auditDriftLbl: '平均ズレ',
@@ -86182,6 +86675,10 @@ function tapCopy() {
     mCut: '줄 ＋컷区切り [Tab]',
     rate: '재생速度',
     snap: 'スナップ',
+    subdiv: 'グリッド',
+    subdiv1: '1/1 拍',
+    subdiv2: '1/2 8分音符',
+    subdiv4: '1/4 16分 · 高速',
     sMix: '声＋拍の融合（最適）',
     sVocal: 'ボーカル発音 (±90ms)',
     sBeat: '拍グリッド (BPM)',
@@ -86228,24 +86725,46 @@ function tapCopy() {
     momentNone: '音声を読み込むと声と拍の最適合流点を자동検出します。',
   };
 }
+function getTapReadinessSummary() {
+  if (!S.plan || !Array.isArray(S.plan.lines) || !S.plan.lines.length || !J.evaluateSongCoordination) return null;
+  if (!S.audio || !(S.audio.vocalEnv100 && S.audio.vocalEnv100.length) && !(S.plan.beats && S.plan.beats.length)) return null;
+  const lines = S.plan.lines;
+  const lt = (S.project && S.project.timing && S.project.timing.lineTimes) || {};
+  const sig = `${(S.audio && S.audio.duration) || 0}:${(S.plan.beats && S.plan.beats.length) || 0}:${lines.length}:${Object.keys(lt).length}:${Math.round((lines[0].start || 0) * 100)}:${Math.round((lines[lines.length - 1].end || 0) * 100)}`;
+  if (S._tapReadyCache && S._tapReadyCache.sig === sig) return S._tapReadyCache.val;
+  const val = J.evaluateSongCoordination(S.audio, S.plan.beats, lines);
+  S._tapReadyCache = { sig, val };
+  return val;
+}
 function applyTapLabels() {
   const c = tapCopy();
   const setT = (id, t) => { const el = $(id); if (el) el.textContent = t; };
-  if (!($('btnTap') && $('btnTap').dataset.keepCustom)) {
+  const tapBtnEl = $('btnTap');
+  if (!(tapBtnEl && tapBtnEl.dataset.keepCustom)) {
     const cleanTapLabel = String(c.btn || '').replace(/^⏱\s*/, '');
     setT($('btnTapLbl') ? 'btnTapLbl' : 'btnTap', cleanTapLabel);
   }
   const tag = $('btnTapStepTag');
+  const ready = !S.tap ? getTapReadinessSummary() : null;
   if (tag) {
     if (S.tap) {
       const st = S.tap.step || 4;
       const ms = (S.tap.stepMs && S.tap.stepMs[st]) || 0;
       tag.textContent = `${c.btnStepActive} ${st}/6 · ${formatChronoCompact(ms)}`;
+    } else if (ready && ready.totalLines > 0) {
+      tag.textContent = `${c.btnStepIdle} · ${ready.avgScore}%`;
     } else if (S.tapLastSummary && Number.isFinite(S.tapLastSummary.avgScore)) {
       tag.textContent = `${c.btnStepIdle} · ${S.tapLastSummary.avgScore}%`;
     } else {
       tag.textContent = c.btnStepIdle;
     }
+  }
+  if (tapBtnEl && !S.tap) {
+    const sc = ready ? ready.avgScore : (S.tapLastSummary && Number.isFinite(S.tapLastSummary.avgScore) ? S.tapLastSummary.avgScore : null);
+    tapBtnEl.classList.toggle('is-high', sc != null && sc >= 80);
+    tapBtnEl.classList.toggle('is-needs-sync', sc != null && sc < 72);
+  } else if (tapBtnEl && S.tap) {
+    tapBtnEl.classList.remove('is-high', 'is-needs-sync');
   }
   setT('tapTitle', c.title);
   document.querySelectorAll('#tapWorkflowStepper .tap-step-btn').forEach((btn, idx) => {
@@ -86275,7 +86794,12 @@ function applyTapLabels() {
   if (!(S.tap && S.tap.latencyTest)) setT('tapCalibLatencyBtn', c.calibLatencyBtn);
   setT('tapCalibHint', c.calibHint);
   setT('tapRefineHint', c.refineHint);
+  setT('tapSnapPeakBtn', c.snapPeakBtn);
   setT('tapSnapTailBtn', c.snapTailBtn);
+  setT('tapSnapCutsBtn', c.snapCutsBtn);
+  setT('tapPropagateGrooveBtn', c.propagateGrooveBtn);
+  setT('tapSkillsCoachBtn', c.skillsCoachBtn);
+  if ($('tapRadarCanvas') && c.radarTitle) $('tapRadarCanvas').title = c.radarTitle;
   setT('lblTapAuditScore', c.auditScoreLbl);
   setT('lblTapAuditLines', c.auditLinesLbl);
   setT('lblTapAuditDrift', c.auditDriftLbl);
@@ -86290,6 +86814,7 @@ function applyTapLabels() {
   setT('lblTapMode', c.mode);
   setT('lblTapRate', c.rate);
   setT('lblTapSnap', c.snap);
+  setT('lblTapSubdiv', c.subdiv);
   setT('lblTapLatency', c.latency);
   setT('lblTapAutoMicro', c.autoMicro);
   setT('tapMicroAlign', c.microBtn);
@@ -86313,6 +86838,11 @@ function applyTapLabels() {
   if (sSel) {
     const optMap = { mix: c.sMix, vocal: c.sVocal, beat: c.sBeat, free: c.sFree };
     Array.from(sSel.options).forEach(op => { if (optMap[op.value]) op.textContent = optMap[op.value]; });
+  }
+  const sdSel = $('tapBeatSubdiv');
+  if (sdSel) {
+    const optMap = { 1: c.subdiv1, 2: c.subdiv2, 4: c.subdiv4 };
+    Array.from(sdSel.options).forEach(op => { if (optMap[op.value]) op.textContent = optMap[op.value]; });
   }
   syncTapTransportBtn();
 }
@@ -86358,6 +86888,7 @@ function tapOpts() {
   const mode = o && ['line', 'word', 'cut'].includes(o.mode) ? o.mode : 'line';
   const rate = o && [1, 0.85, 0.75, 0.5].includes(+o.rate) ? +o.rate : 1;
   const snapMode = o && ['mix', 'vocal', 'beat', 'free'].includes(o.snapMode) ? o.snapMode : 'mix';
+  const subdiv = o && [1, 2, 4].includes(+o.subdiv) ? +o.subdiv : 1;
   const rawLat = o && o.latencyRaw != null ? String(o.latencyRaw) : (o && o.latencyMs != null ? String(o.latencyMs) : 'auto');
   const latencyMode = ['auto', '0', '45', '75', '110', '-30'].includes(rawLat) ? rawLat : 'auto';
   const latencyMs = latencyMode === 'auto' ? learned : (Number(latencyMode) || 0);
@@ -86365,6 +86896,7 @@ function tapOpts() {
     mode,
     rate,
     snapMode,
+    subdiv,
     latencyMode,
     latencyMs,
     learnedLatMs: learned,
@@ -86377,10 +86909,12 @@ function tapOpts() {
 function saveTapOpts() {
   const latVal = $('tapLatency') ? String($('tapLatency').value || 'auto') : 'auto';
   const learned = (S.tap && Number.isFinite(S.tap.learnedLatMs)) ? S.tap.learnedLatMs : 45;
+  const subdivVal = $('tapBeatSubdiv') ? (+$('tapBeatSubdiv').value || 1) : 1;
   const payload = {
     mode: $('tapMode') ? $('tapMode').value : 'line',
     rate: $('tapRate') ? (+$('tapRate').value || 1) : 1,
     snapMode: $('tapSnapMode') ? $('tapSnapMode').value : 'mix',
+    subdiv: [1, 2, 4].includes(subdivVal) ? subdivVal : 1,
     latencyRaw: latVal,
     latencyMs: latVal === 'auto' ? learned : (+latVal || 0),
     autoMicro: $('tapAutoMicro') ? !!$('tapAutoMicro').checked : true,
@@ -86410,12 +86944,37 @@ function updateTapCoordBadge() {
   el.classList.toggle('is-pro', isPro);
   el.classList.toggle('is-warn', isWarn);
 }
-function drawTapRadar(t) {
+function getTapRadarTimeFromEvent(e) {
+  const cvs = $('tapRadarCanvas');
+  if (!cvs || !S.tap || !e) return null;
+  const rect = cvs.getBoundingClientRect ? cvs.getBoundingClientRect() : null;
+  if (!rect || rect.width <= 0) return null;
+  const ratio = J.clamp((e.clientX - rect.left) / rect.width, 0, 1);
+  const t = Number(S.t) || 0;
+  const winBack = 1.1, winAhead = 2.3, span = winBack + winAhead;
+  const dur = (S.audio && S.audio.duration) || (S.plan && S.plan.duration) || Infinity;
+  return +J.clamp((t - winBack) + ratio * span, 0, dur).toFixed(3);
+}
+function drawTapRadar(t, precomputedOptWin = null) {
   const cvs = $('tapRadarCanvas');
   if (!cvs || !S.tap || typeof cvs.getContext !== 'function') return;
   const ctx = cvs.getContext('2d');
   if (!ctx) return;
-  const W = cvs.width || 520, H = cvs.height || 82;
+
+  // HiDPI backing store scaling without altering layout CSS box
+  const cssW = cvs.clientWidth || 520;
+  const cssH = cvs.clientHeight || 82;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const needW = Math.max(320, Math.round(cssW * dpr));
+  const needH = Math.max(68, Math.round(cssH * dpr));
+  if (cvs.width !== needW || cvs.height !== needH) {
+    cvs.width = needW;
+    cvs.height = needH;
+  }
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  const W = cssW, H = cssH;
+
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(0, 0, W, H);
@@ -86445,17 +87004,35 @@ function drawTapRadar(t) {
     }
   }
 
-  // Beat grid lines
+  // Beat grid lines (primary beats + 4/4 downbeat accent + optional subdivisions)
   const beats = S.plan && S.plan.beats;
+  const subdiv = S.tap.subdiv || 1;
   if (beats && beats.length) {
-    ctx.strokeStyle = 'rgba(148,163,184,0.18)';
-    ctx.lineWidth = 1;
     for (let i = 0; i < beats.length; i++) {
       const b = beats[i];
-      if (b < tMin) continue;
+      if (b < tMin - 0.8) continue;
       if (b > tMax) break;
       const bx = xOf(b);
-      ctx.beginPath(); ctx.moveTo(bx, 13); ctx.lineTo(bx, H); ctx.stroke();
+      if (b >= tMin && b <= tMax) {
+        const isDown = i % 4 === 0;
+        ctx.strokeStyle = isDown ? 'rgba(245,184,76,0.34)' : 'rgba(148,163,184,0.18)';
+        ctx.lineWidth = isDown ? 1.3 : 1;
+        ctx.beginPath(); ctx.moveTo(bx, 13); ctx.lineTo(bx, H); ctx.stroke();
+      }
+      if (subdiv > 1 && i + 1 < beats.length) {
+        const bNext = beats[i + 1];
+        const bSpan = bNext - b;
+        if (bSpan >= 0.16 && bSpan <= 2.4) {
+          ctx.strokeStyle = 'rgba(148,163,184,0.09)';
+          ctx.lineWidth = 0.8;
+          for (let s = 1; s < subdiv; s++) {
+            const subT = b + (bSpan * s) / subdiv;
+            if (subT < tMin || subT > tMax) continue;
+            const sx = xOf(subT);
+            ctx.beginPath(); ctx.moveTo(sx, 18); ctx.lineTo(sx, H); ctx.stroke();
+          }
+        }
+      }
     }
   }
 
@@ -86470,18 +87047,16 @@ function drawTapRadar(t) {
     const f1 = Math.min(env.length - 1, Math.ceil(tMax * fr));
     for (let f = f0; f <= f1; f++) if (env[f] > peakE) peakE = env[f];
 
-    // Voicing / singing presence floor band
     if (vad && vad.length) {
       ctx.fillStyle = 'rgba(16,185,129,0.12)';
+      const cellW = Math.max(2, W / ((span * fr) + 1) + 0.5);
       for (let f = f0; f <= f1; f++) {
         if (vad[f] >= 0.42) {
-          const px = xOf(f / fr);
-          ctx.fillRect(px, H - 6, Math.max(2, W / ((span * fr) + 1) + 0.5), 4);
+          ctx.fillRect(xOf(f / fr), H - 6, cellW, 4);
         }
       }
     }
 
-    // Vocal envelope ribbon
     ctx.fillStyle = 'rgba(56,189,248,0.22)';
     ctx.beginPath();
     ctx.moveTo(Math.max(0, xOf(f0 / fr)), H);
@@ -86494,10 +87069,9 @@ function drawTapRadar(t) {
     ctx.closePath();
     ctx.fill();
 
-    // Attack spikes
     if (att && att.length) {
       ctx.strokeStyle = 'rgba(52,211,153,0.82)';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.4;
       for (let f = f0; f <= f1; f++) {
         if (att[f] > 0.14) {
           const px = xOf(f / fr);
@@ -86537,28 +87111,28 @@ function drawTapRadar(t) {
     }
   }
 
-  // Optimal music + vocal convergence beacons across upcoming radar window
-  if (J.getNextOptimalMoment && S.audio) {
-    const optWin = J.getNextOptimalMoment(S.audio, beats, t, targetWordStart, winAhead);
-    if (optWin && Array.isArray(optWin.markers)) {
-      for (const mk of optWin.markers) {
-        if (mk.time < tMin || mk.time > tMax) continue;
-        const mx = xOf(mk.time);
-        ctx.save();
-        ctx.strokeStyle = mk.converged ? 'rgba(251, 191, 36, 0.92)' : 'rgba(56, 189, 248, 0.55)';
-        ctx.lineWidth = mk.converged ? 2 : 1;
-        ctx.setLineDash(mk.converged ? [] : [3, 3]);
+  // Optimal music + vocal convergence beacons (reuse single per-frame query!)
+  const optWin = precomputedOptWin || ((J.getNextOptimalMoment && S.audio)
+    ? J.getNextOptimalMoment(S.audio, beats, t, targetWordStart, winAhead, subdiv)
+    : null);
+  if (optWin && Array.isArray(optWin.markers)) {
+    for (const mk of optWin.markers) {
+      if (mk.time < tMin || mk.time > tMax) continue;
+      const mx = xOf(mk.time);
+      ctx.save();
+      ctx.strokeStyle = mk.converged ? 'rgba(251, 191, 36, 0.92)' : 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = mk.converged ? (mk.isDownbeat ? 2.4 : 2) : 1;
+      ctx.setLineDash(mk.converged ? [] : [3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(mx, 32);
+      ctx.lineTo(mx, H - 14);
+      ctx.stroke();
+      ctx.restore();
+      if (mk.converged) {
+        ctx.fillStyle = mk.isDownbeat ? '#fde68a' : '#fbbf24';
         ctx.beginPath();
-        ctx.moveTo(mx, 32);
-        ctx.lineTo(mx, H - 14);
-        ctx.stroke();
-        ctx.restore();
-        if (mk.converged) {
-          ctx.fillStyle = '#fbbf24';
-          ctx.beginPath();
-          ctx.arc(mx, 33, 3.2, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        ctx.arc(mx, 33, mk.isDownbeat ? 3.8 : 3.0, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
   }
@@ -86581,6 +87155,39 @@ function drawTapRadar(t) {
         ctx.fillText('TAP!', Math.max(4, playX - 28), H - 13);
       }
     }
+  }
+
+  // Recorded user tap pins so creator sees exact hit placement relative to vocal & beat markers
+  if (Array.isArray(tap.hitPins) && tap.hitPins.length) {
+    for (let i = 0; i < tap.hitPins.length; i++) {
+      const pin = tap.hitPins[i];
+      if (!pin || pin.time < tMin || pin.time > tMax) continue;
+      const px = xOf(pin.time);
+      const spotOn = Math.abs(pin.driftMs || 0) <= 45;
+      ctx.fillStyle = spotOn ? '#34d399' : '#fbbf24';
+      ctx.beginPath();
+      ctx.moveTo(px, 31);
+      ctx.lineTo(px + 3.5, 35);
+      ctx.lineTo(px, 39);
+      ctx.lineTo(px - 3.5, 35);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Interactive hover crosshair & timestamp tag
+  if (tap.radarHoverSec != null && tap.radarHoverSec >= tMin && tap.radarHoverSec <= tMax) {
+    const hx = xOf(tap.radarHoverSec);
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(hx, 13); ctx.lineTo(hx, H); ctx.stroke();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    const lbl = J.fmtTimeMs ? J.fmtTimeMs(tap.radarHoverSec).slice(-8) : J.fmtTime(tap.radarHoverSec);
+    const lx = Math.min(W - 56, Math.max(2, hx + 3));
+    ctx.fillRect(lx, 32, 52, 12);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '600 8.5px monospace';
+    ctx.fillText(lbl, lx + 3, 33.5);
   }
 
   // Center playhead cursor + recent hit flash + accuracy feedback verdict
@@ -86607,11 +87214,13 @@ function drawTapRadar(t) {
     ctx.font = '700 8.5px monospace';
     ctx.fillText(verdict, bx + 4, H - 25);
   }
+  ctx.restore();
 }
 function refineTapTime(rawT, minBound = 0) {
   const tap = S.tap;
   const latSec = tap ? ((tap.latencyMode === 'auto' ? tap.learnedLatMs : tap.latencyMs) || 0) / 1000 : 0;
   const snapMode = tap ? tap.snapMode : 'free';
+  const subdiv = tap ? (tap.subdiv || 1) : 1;
   const c = tapCopy();
   const base = Math.max(minBound, rawT - latSec);
   const atk = J.estimateVocalAttackNear
@@ -86629,6 +87238,9 @@ function refineTapTime(rawT, minBound = 0) {
     const residualErr = atk.found ? Math.round((base - atk.attackTime) * 1000) : 0;
     tap.stats.count++;
     tap.stats.absErrSum += Math.abs(residualErr);
+    if (!Array.isArray(tap.stats.drifts)) tap.stats.drifts = [];
+    tap.stats.drifts.push(residualErr);
+    if (tap.stats.drifts.length > 48) tap.stats.drifts.shift();
     if (Math.abs(residualErr) <= 45) tap.stats.proHits++;
     tap.stats.lastDriftMs = residualErr;
     tap.stats.lastHitAt = performance.now();
@@ -86643,6 +87255,7 @@ function refineTapTime(rawT, minBound = 0) {
         minBound: Math.max(minBound, base - 0.13),
         maxBound: base + 0.13,
         limit: 1,
+        subdiv,
       });
       if (opt && opt.best && opt.best.score >= 58) {
         const snapped = +Math.max(minBound, opt.best.time).toFixed(3);
@@ -86658,24 +87271,27 @@ function refineTapTime(rawT, minBound = 0) {
     const env = S.audio.vocalEnv100;
     const idx0 = Math.max(0, Math.floor((Math.max(minBound, base - 0.095)) * fr));
     const idx1 = Math.min(att.length - 1, Math.ceil((base + 0.095) * fr));
-    let bestT = base, bestScore = -1;
+    let bestF = -1, bestScore = -1;
     for (let f = idx0; f <= idx1; f++) {
       const ft = f / fr;
       if (ft < minBound) continue;
       const distPen = 1 - 0.25 * (Math.abs(ft - base) / 0.095);
       const eBoost = env && env[f] ? (1 + Math.min(1, env[f] * 3) * 0.35) : 1;
       const score = att[f] * eBoost * distPen;
-      if (score > bestScore) { bestScore = score; bestT = ft; }
+      if (score > bestScore) { bestScore = score; bestF = f; }
     }
-    if (bestScore > 0.025) {
-      const snapped = +Math.max(minBound, bestT).toFixed(3);
+    if (bestF >= 0 && bestScore > 0.025) {
+      const refined = J.refinePeakParabolic100 ? J.refinePeakParabolic100(att, bestF, fr) : (bestF / fr);
+      const snapped = +Math.max(minBound, refined).toFixed(3);
       const dm = Math.round((snapped - rawT) * 1000);
       return { t: snapped, deltaMs: dm, note: `✓ ${c.vocalSnapNote} (${dm >= 0 ? '+' : ''}${dm}ms)` };
     }
   }
   if ((snapMode === 'beat' || snapMode === 'mix') && S.plan && S.plan.beats && S.plan.beats.length) {
-    let bestB = null, bestD = 0.16;
-    for (const b of S.plan.beats) {
+    const grid = J.buildBeatSubdivisionGrid ? J.buildBeatSubdivisionGrid(S.plan.beats, subdiv) : S.plan.beats.map(t => ({ time: t }));
+    let bestB = null, bestD = subdiv >= 4 ? 0.09 : 0.16;
+    for (const node of grid) {
+      const b = node.time;
       if (b < minBound) continue;
       const d = Math.abs(b - base);
       if (d < bestD) { bestD = d; bestB = b; }
@@ -86696,7 +87312,7 @@ function microAlignTapPhrase(targetLi = null) {
   const L = S.plan.lines;
   const li = targetLi != null ? targetLi : (S.tap ? J.clamp(S.tap.i | 0, 0, L.length - 1) : 0);
   const ln = L[li];
-  if (!ln || ln.interlude || !S.audio || !(J.optimizeLineVocalCoordination || J.alignLineWordsAnchored)) return false;
+  if (!ln || ln.interlude || !S.audio || !(J.coordinatePhraseWordsPro || J.optimizeLineVocalCoordination || J.alignLineWordsAnchored)) return false;
   ensureTimingMaps();
   const words = getEditableWords(li);
   if (!words.length) return false;
@@ -86707,10 +87323,14 @@ function microAlignTapPhrase(targetLi = null) {
   const endT = LE[li] != null ? LE[li] : Math.max(startT + 0.25, Math.min(ln.visEnd || ln.end, nextStart));
   const spk = (ln.meta && ln.meta.speaker) || 'Lead';
   const langCode = ln.language || (J.resolveLang ? J.resolveLang(S.project) : 'auto');
-  const aligned = J.optimizeLineVocalCoordination
-    ? J.optimizeLineVocalCoordination(S.audio, words, startT, endT, langCode, spk)
-    : J.alignLineWordsAnchored(S.audio, words, startT, endT, langCode, spk);
+  const subdiv = S.tap ? (S.tap.subdiv || 1) : 1;
+  const aligned = J.coordinatePhraseWordsPro
+    ? J.coordinatePhraseWordsPro(S.audio, S.plan.beats, words, startT, endT, langCode, { speaker: spk, subdiv })
+    : J.optimizeLineVocalCoordination
+      ? J.optimizeLineVocalCoordination(S.audio, words, startT, endT, langCode, spk)
+      : J.alignLineWordsAnchored(S.audio, words, startT, endT, langCode, spk);
   S.project.timing.wordTimes[li] = aligned;
+  if (S.tap) S.tap.refinedApplied = true;
   replan();
   if (S.tap) updateTap();
   const c = tapCopy();
@@ -86724,14 +87344,28 @@ function shiftTapPhraseWords(deltaMs, targetLi = null) {
   const ln = L[li];
   if (!ln || ln.interlude) return false;
   ensureTimingMaps();
+  const LT = S.project.timing.lineTimes;
+  const LE = S.project.timing.lineEnds;
   const words = getEditableWords(li);
   if (!words.length) return false;
   const dSec = (Number(deltaMs) || 0) / 1000;
+  const minLineBound = li > 0 && LT[li - 1] != null ? LT[li - 1] + 0.06 : 0;
   let shifted = 0;
+
+  // Keep line entry & end anchor synchronized when first unlocked word shifts
+  if (!words[0].validated) {
+    const baseStart = LT[li] != null ? LT[li] : ln.start;
+    const newStart = +Math.max(minLineBound, baseStart + dSec).toFixed(3);
+    LT[li] = newStart;
+    if (LE[li] != null && !(words[words.length - 1] && words[words.length - 1].validated)) {
+      LE[li] = +Math.max(newStart + 0.12, LE[li] + dSec).toFixed(3);
+    }
+  }
+
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (w.validated) continue;
-    const minS = i > 0 ? words[i - 1].start + 0.035 : 0;
+    const minS = i > 0 ? words[i - 1].start + 0.035 : minLineBound;
     const nextW = i + 1 < words.length && words[i + 1].validated ? words[i + 1].start - 0.01 : Infinity;
     const dur = Math.max(0.06, (w.end || 0) - (w.start || 0));
     const ns = +J.clamp(w.start + dSec, minS, Math.max(minS, nextW - dur)).toFixed(3);
@@ -86742,10 +87376,274 @@ function shiftTapPhraseWords(deltaMs, targetLi = null) {
     shifted++;
   }
   S.project.timing.wordTimes[li] = words;
+  if (S.tap) S.tap.refinedApplied = true;
   replan();
   if (S.tap) updateTap();
   if ($('tapSnapNote')) $('tapSnapNote').textContent = `↔ ${deltaMs > 0 ? '+' : ''}${deltaMs}ms (${shifted})`;
   return shifted > 0;
+}
+function snapTapLinePeak(targetLi = null) {
+  if (!S.project || !S.plan || !S.plan.lines) return false;
+  const L = S.plan.lines;
+  const li = targetLi != null ? targetLi : (S.tap ? J.clamp(S.tap.i | 0, 0, L.length - 1) : 0);
+  const ln = L[li];
+  if (!ln || ln.interlude || !S.audio || !J.estimateVocalAttackNear) return false;
+  ensureTimingMaps();
+  const LT = S.project.timing.lineTimes;
+  const prevBound = li > 0 && LT[li - 1] != null ? LT[li - 1] + 0.08 : 0;
+  const curS = LT[li] != null ? LT[li] : ln.start;
+  const atk = J.estimateVocalAttackNear(S.audio, curS, 0.28, prevBound, Math.max(curS + 0.35, (ln.end || curS + 1) - 0.1));
+  if (!atk || !atk.found) return false;
+  const deltaMs = Math.round((atk.attackTime - curS) * 1000);
+  if (Math.abs(deltaMs) < 2) {
+    if ($('tapSnapNote')) $('tapSnapNote').textContent = `⚡ Parfait (±${Math.abs(deltaMs)}ms)`;
+    return true;
+  }
+  pushEdit();
+  shiftTapPhraseWords(deltaMs, li);
+  microAlignTapPhrase(li);
+  flushSave();
+  if ($('tapSnapNote')) $('tapSnapNote').textContent = `⚡ Vocal ${deltaMs >= 0 ? '+' : ''}${deltaMs}ms → ${J.fmtTime(atk.attackTime)}`;
+  return true;
+}
+function autoSnapTapCuts(targetLi = null) {
+  if (!S.project || !S.plan || !Array.isArray(S.plan.lines) || !J.suggestCutTimesOnMusic) return { linesUpdated: 0, cutsAligned: 0 };
+  const lang = (document.documentElement.lang || 'fr').toLowerCase();
+  const isFr = lang === 'fr';
+  if (!S.audio && !(S.plan.beats && S.plan.beats.length)) {
+    toast(isFr ? 'Chargez un audio pour caler les coupes sur la musique.' : 'Load audio first.');
+    return { linesUpdated: 0, cutsAligned: 0 };
+  }
+  const L = S.plan.lines;
+  const subdiv = S.tap ? (S.tap.subdiv || 1) : 1;
+  const activeIdx = S.tap ? J.clamp(S.tap.i | 0, 0, Math.max(0, L.length - 1)) : 0;
+  const countCutsForLine = (idx) => (S.plan.cuts || []).filter(c => c.line === idx && J.LAYOUTS && J.LAYOUTS[c.layout] && !J.LAYOUTS[c.layout].special).length;
+  const indices = targetLi != null
+    ? [targetLi]
+    : (countCutsForLine(activeIdx) > 1 ? [activeIdx] : L.map((_, idx) => idx));
+
+  pushEdit();
+  let linesUpdated = 0;
+  let cutsAligned = 0;
+  let scoreSum = 0;
+  for (const li of indices) {
+    const ln = L[li];
+    const nCuts = countCutsForLine(li);
+    if (!ln || nCuts <= 1) continue;
+    const res = J.suggestCutTimesOnMusic(S.audio, S.plan.beats, ln, nCuts, subdiv);
+    if (res && res.offsets && res.offsets.length) {
+      setOv(li, { cutTime: res.cutTime });
+      linesUpdated++;
+      cutsAligned += res.offsets.length;
+      scoreSum += res.score || 75;
+    }
+  }
+  if (!linesUpdated && indices.length === 1 && targetLi == null) {
+    // Active line had a single cut; calibrate all multi-cut lines across the song
+    for (let li = 0; li < L.length; li++) {
+      const ln = L[li];
+      const nCuts = countCutsForLine(li);
+      if (!ln || nCuts <= 1) continue;
+      const res = J.suggestCutTimesOnMusic(S.audio, S.plan.beats, ln, nCuts, subdiv);
+      if (res && res.offsets && res.offsets.length) {
+        setOv(li, { cutTime: res.cutTime });
+        linesUpdated++;
+        cutsAligned += res.offsets.length;
+        scoreSum += res.score || 75;
+      }
+    }
+  }
+  if (S.tap) S.tap.refinedApplied = true;
+  replan();
+  if (S.tap) updateTap();
+  syncLyricsEditor();
+  flushSave();
+  const avgSc = linesUpdated ? Math.round(scoreSum / linesUpdated) : 0;
+  if (linesUpdated) {
+    recordWork('tap_snap_cuts', 'sync', `${cutsAligned} coupes (${linesUpdated} phrases)`);
+    toast(isFr
+      ? `✂ ${cutsAligned} coupe(s) calée(s) sur Beat + Voix (${avgSc}% moy.)`
+      : `✂ Aligned ${cutsAligned} internal cut(s) onto Beat + Vocals (${avgSc}% avg)`);
+  } else {
+    toast(isFr ? 'Ajoutez « / » dans une phrase pour créer des sous-coupes à caler.' : 'Add "/" inside a lyric line to split multi-cuts.');
+  }
+  return { linesUpdated, cutsAligned, avgScore: avgSc };
+}
+function propagateTapGroove() {
+  if (!S.project || !S.plan || !Array.isArray(S.plan.lines) || !J.propagateGrooveFromTaps) return { propagatedCount: 0 };
+  const lang = document.documentElement.lang || 'fr';
+  const isFr = lang === 'fr';
+  const L = S.plan.lines;
+  const tap = S.tap;
+  pushEdit();
+  ensureTimingMaps();
+  const LT = S.project.timing.lineTimes;
+  const LE = S.project.timing.lineEnds;
+  const subdiv = tap ? (tap.subdiv || 1) : 1;
+  const res = J.propagateGrooveFromTaps(S.audio, S.plan.beats, L, tap ? tap.done : [], LT, {
+    subdiv,
+    fromLine: tap ? tap.i : 0,
+  });
+  Object.assign(LT, res.lineTimes);
+  const globalLang = J.resolveLang ? J.resolveLang(S.project) : 'auto';
+  for (let i = 0; i < L.length; i++) {
+    const ln = L[i];
+    if (!ln || ln.interlude || !ln.text) continue;
+    const words = getEditableWords(i);
+    if (!words.length || words.every(w => w.validated)) continue;
+    const s = LT[i] != null ? LT[i] : ln.start;
+    const nextS = i + 1 < L.length && LT[i + 1] != null ? LT[i + 1] - 0.03 : ln.end;
+    const e = LE[i] != null ? LE[i] : Math.max(s + 0.25, Math.min(ln.visEnd || ln.end, nextS));
+    const spk = (ln.meta && ln.meta.speaker) || 'Lead';
+    if (S.audio && (J.coordinatePhraseWordsPro || J.optimizeLineVocalCoordination)) {
+      S.project.timing.wordTimes[i] = J.coordinatePhraseWordsPro
+        ? J.coordinatePhraseWordsPro(S.audio, S.plan.beats, words, s, e, ln.language || globalLang, { speaker: spk, subdiv })
+        : J.optimizeLineVocalCoordination(S.audio, words, s, e, ln.language || globalLang, spk);
+    }
+  }
+  replan();
+  if (S.tap) updateTap();
+  syncLyricsEditor();
+  flushSave();
+  recordWork('tap_groove_propagate', 'sync', `${res.propagatedCount} phrases (${res.grooveOffsetMs >= 0 ? '+' : ''}${res.grooveOffsetMs}ms)`);
+  toast(isFr
+    ? `🌊 Rythme propagé sur ${res.propagatedCount} phrase(s) (groove ${res.grooveOffsetMs >= 0 ? '+' : ''}${res.grooveOffsetMs} ms · ${res.avgScore}%)`
+    : `🌊 Groove propagated across ${res.propagatedCount} line(s) (${res.grooveOffsetMs >= 0 ? '+' : ''}${res.grooveOffsetMs} ms · ${res.avgScore}%)`);
+  return res;
+}
+async function runTapSkillsCoach() {
+  const box = $('tapSkillsAdvice');
+  if (!box || !S.plan) return null;
+  const lang = document.documentElement.lang || 'fr';
+  const isFr = lang === 'fr';
+  const L = S.plan.lines || [];
+  const audit = J.evaluateSongCoordination
+    ? J.evaluateSongCoordination(S.audio, S.plan.beats, L)
+    : { avgScore: 0, syncedLines: 0, totalLines: L.length, avgDriftMs: 0, beatLockedPct: 0, weakestLineIdx: -1 };
+  const drifts = (S.tap && S.tap.stats && Array.isArray(S.tap.stats.drifts)) ? S.tap.stats.drifts : [];
+  let spreadMs = 0;
+  if (drifts.length >= 2) {
+    const mean = drifts.reduce((a, b) => a + b, 0) / drifts.length;
+    spreadMs = Math.round(Math.sqrt(drifts.reduce((s, d) => s + (d - mean) ** 2, 0) / drifts.length));
+  }
+
+  const lyricLines = L.filter(l => l && !l.interlude);
+  const avgWordsPerSec = lyricLines.length
+    ? lyricLines.reduce((sum, l) => sum + ((l.text || '').split(/\s+/).length / Math.max(0.3, (l.end - l.start))), 0) / lyricLines.length
+    : 2.0;
+  const hasDenseCuts = Boolean(S.plan.cuts && S.plan.cuts.length > L.length * 1.4);
+  const recPreset = avgWordsPerSec >= 3.3 ? 'fast_vocal' : (hasDenseCuts ? 'clips' : 'music');
+  const recSubdiv = recPreset === 'fast_vocal' ? 4 : (recPreset === 'clips' ? 2 : 1);
+  const activeMode = (S.tap && S.tap.mode) || 'line';
+
+  // Build context-rich task description so /api/skills/select picks from ALL 20 Master Skills dynamically
+  const taskPrompt = [
+    'Studio Tap Sync audio musique chanson voix paroles synchronisation beat tempo karaoke',
+    hasDenseCuts || activeMode === 'cut' ? 'video storytelling montage clip cut timeline' : 'video montage clip transitions',
+    avgWordsPerSec >= 3.3 ? 'performance latence vitesse optimisation fps rendu' : 'performance fps optimisation',
+    'ui ux studio interface animation motion transition micro-interaction accessibilite i18n francais anglais chinois qa test debug',
+  ].filter(Boolean).join(' ');
+
+  let selectedIds = [
+    'audio-music-intelligence',
+    'video-storytelling',
+    'performance-optimization',
+    'ui-ux-premium',
+    'animation-motion',
+    'accessibility-i18n',
+  ];
+  try {
+    const selResp = await fetch('/api/skills/select', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task: taskPrompt, maxSkills: 8 }),
+    });
+    if (selResp.ok) {
+      const selData = await selResp.json();
+      const rawList = selData && (selData.selectedSkills || selData.selected);
+      if (Array.isArray(rawList) && rawList.length) {
+        const picked = rawList
+          .map(item => (item && item.skill && item.skill.id) || (item && item.id))
+          .filter(Boolean);
+        for (const core of ['audio-music-intelligence', 'video-storytelling', 'performance-optimization']) {
+          if (!picked.includes(core)) picked.unshift(core);
+        }
+        selectedIds = picked.slice(0, 8);
+      }
+    }
+  } catch (err) {}
+
+  let loadedNames = [];
+  let realFilesRead = 0;
+  try {
+    const resp = await fetch('/api/skills/load-context', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task: taskPrompt, skillIds: selectedIds, maxSkills: 8 }),
+    });
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data && data.verification && data.verification.simulated === false) {
+        realFilesRead = data.verification.realFilesReadCount || 0;
+        loadedNames = (data.loadedSkills || [])
+          .filter(s => s.loaded)
+          .map(s => s.skillId);
+      }
+    }
+  } catch (err) {}
+
+  box.hidden = false;
+  const skillsTags = loadedNames.length
+    ? loadedNames.map(id => `<span class="tap-skills-tag">${id}</span>`).join('')
+    : `<span class="tap-skills-tag">local-dsp</span>`;
+  const recLabel = recPreset === 'fast_vocal'
+    ? (isFr ? 'Rap / Débit rapide (1/4 · 0.75×)' : 'Fast Vocal / Rap (1/4 · 0.75×)')
+    : recPreset === 'clips'
+      ? (isFr ? 'Clip / Coupes (1/2 · Tab)' : 'Video Cuts (1/2 · Tab)')
+      : (isFr ? 'Standard Musical (Fusion Voix+Beat)' : 'Music Standard (Voice+Beat)');
+
+  box.innerHTML = `
+    <div class="tap-skills-advice-head">
+      <strong>🧭 ${isFr ? `Audit réel (${realFilesRead} Master Skills sélectionnés & chargés)` : `Live Audit (${realFilesRead} Master Skills selected & loaded)`}</strong>
+      <div class="tap-inline-nav">
+        <button type="button" id="tapApplyCoachPresetBtn" class="primary small">${isFr ? 'Appliquer réglage conseillé' : 'Apply suggested preset'}</button>
+        <button type="button" id="tapApplyCoachSyncAllBtn" class="ghost small">${isFr ? '⚡ Caler Voix + Coupes' : '⚡ Sync Voice + Cuts'}</button>
+      </div>
+    </div>
+    <div>${isFr
+      ? `Score global <b>${audit.avgScore}%</b> · Temps calés <b>${audit.beatLockedPct}%</b> · Dérive moy. <b>±${audit.avgDriftMs} ms</b>${spreadMs ? ` · Stabilité tap <b>σ=${spreadMs} ms</b>` : ''} · Débit <b>${avgWordsPerSec.toFixed(1)} mots/s</b>.`
+      : `Overall <b>${audit.avgScore}%</b> · Beat lock <b>${audit.beatLockedPct}%</b> · Avg drift <b>±${audit.avgDriftMs} ms</b>${spreadMs ? ` · Tap spread <b>σ=${spreadMs} ms</b>` : ''} · Pace <b>${avgWordsPerSec.toFixed(1)} w/s</b>.`
+    }</div>
+    <div>${isFr ? 'Profil conseillé :' : 'Suggested profile:'} <b>${recLabel}</b></div>
+    <div class="tap-skills-tags">${skillsTags}</div>
+  `;
+  const applyBtn = $('tapApplyCoachPresetBtn');
+  if (applyBtn) {
+    applyBtn.addEventListener('click', () => {
+      applyTapPreset(recPreset);
+      if ($('tapBeatSubdiv')) {
+        $('tapBeatSubdiv').value = String(recSubdiv);
+        if (S.tap) S.tap.subdiv = recSubdiv;
+        saveTapOpts();
+      }
+      if ($('tapBtn')) $('tapBtn').focus();
+    });
+  }
+  const syncAllBtn = $('tapApplyCoachSyncAllBtn');
+  if (syncAllBtn) {
+    syncAllBtn.addEventListener('click', async () => {
+      applyTapPreset(recPreset);
+      if ($('tapBeatSubdiv')) {
+        $('tapBeatSubdiv').value = String(recSubdiv);
+        if (S.tap) S.tap.subdiv = recSubdiv;
+        saveTapOpts();
+      }
+      await optimizeAllCoordinationFromTap();
+      if (hasDenseCuts) autoSnapTapCuts();
+      refreshTapStepDetails();
+    });
+  }
+  return { audit, loadedNames, recPreset, recSubdiv };
 }
 function toggleTapLoop(force = null) {
   if (!S.tap) return false;
@@ -86786,9 +87684,12 @@ async function assistRemainingTapLines() {
     const nextS = i + 1 < L.length && LT[i + 1] != null ? LT[i + 1] - 0.03 : ln.end;
     const e = LE[i] != null ? LE[i] : Math.max(s + 0.25, Math.min(ln.visEnd || ln.end, nextS));
     const spk = (ln.meta && ln.meta.speaker) || 'Lead';
-    S.project.timing.wordTimes[i] = J.optimizeLineVocalCoordination
-      ? J.optimizeLineVocalCoordination(S.audio, words, s, e, ln.language || globalLang, spk)
-      : J.alignLineWordsAnchored(S.audio, words, s, e, ln.language || globalLang, spk);
+    const subdiv = S.tap ? (S.tap.subdiv || 1) : 1;
+    S.project.timing.wordTimes[i] = J.coordinatePhraseWordsPro
+      ? J.coordinatePhraseWordsPro(S.audio, S.plan.beats, words, s, e, ln.language || globalLang, { speaker: spk, subdiv })
+      : J.optimizeLineVocalCoordination
+        ? J.optimizeLineVocalCoordination(S.audio, words, s, e, ln.language || globalLang, spk)
+        : J.alignLineWordsAnchored(S.audio, words, s, e, ln.language || globalLang, spk);
     linesUpdated++;
   }
   replan();
@@ -86820,10 +87721,12 @@ function tapDoneSteps(mode, curLi, curWi) {
   }
   return n + (curLi < L.length ? Math.max(0, curWi) : 0);
 }
-function syncTapChronos() {
+function syncTapChronos(force = true) {
   if (!S.tap) return;
   const tap = S.tap;
   const now = performance.now();
+  if (!force && tap._lastChronoRenderMs && (now - tap._lastChronoRenderMs) < 95) return;
+  tap._lastChronoRenderMs = now;
   const prevTick = tap.stepLastTickMs || now;
   const dt = J.clamp(now - prevTick, 0, 2000);
   const curStep = J.clamp(tap.step | 0 || 4, 1, 6);
@@ -86835,10 +87738,14 @@ function syncTapChronos() {
   for (let s = 1; s <= 6; s++) totalMs += (tap.stepMs[s] || 0);
   const c = tapCopy();
 
-  document.querySelectorAll('#tapWorkflowStepper [data-step-chrono]').forEach(el => {
+  if (!tap._chronoEls) {
+    tap._chronoEls = Array.from(document.querySelectorAll('#tapWorkflowStepper [data-step-chrono]'));
+  }
+  for (let idx = 0; idx < tap._chronoEls.length; idx++) {
+    const el = tap._chronoEls[idx];
     const s = parseInt(el.dataset.stepChrono, 10);
     if (s >= 1 && s <= 6) el.textContent = formatChronoCompact(tap.stepMs[s] || 0);
-  });
+  }
   if ($('tapStepProgressFill')) {
     $('tapStepProgressFill').style.width = `${((curStep / 6) * 100).toFixed(1)}%`;
   }
@@ -86905,8 +87812,22 @@ function updateTapTelemetry(t) {
     const st = S.tap.stats;
     hitEl.textContent = `${tapCopy().precisionPrefix} : ${st.proHits}/${st.count}`;
   }
-  syncTapChronos();
-  drawTapRadar(t);
+  syncTapChronos(false);
+
+  // Compute upcoming optimal moment ONCE per frame and share between radar + cue chip
+  const L = (S.plan && S.plan.lines) || [];
+  const curLn = L[S.tap.i];
+  const subdiv = S.tap.subdiv || 1;
+  let targetAnchor = S.tap.selectedMoment != null ? S.tap.selectedMoment : (curLn ? curLn.start : null);
+  if (curLn && !curLn.interlude && S.tap.mode === 'word') {
+    const wList = Array.isArray(curLn.wordsTimed) ? curLn.wordsTimed : null;
+    if (wList && wList[S.tap.wi]) targetAnchor = wList[S.tap.wi].start;
+  }
+  const optInfo = (S.audio && J.getNextOptimalMoment)
+    ? J.getNextOptimalMoment(S.audio, S.plan && S.plan.beats, t, targetAnchor, 2.3, subdiv)
+    : null;
+
+  drawTapRadar(t, optInfo);
   const fill = $('tapVocalFill');
   if (fill) {
     let pct = 0;
@@ -86944,27 +87865,17 @@ function updateTapTelemetry(t) {
   }
   const cueEl = $('tapLiveWindowCue');
   if (cueEl) {
-    if (S.audio && J.getNextOptimalMoment) {
-      const L = (S.plan && S.plan.lines) || [];
-      const curLn = L[S.tap.i];
-      const targetAnchor = S.tap.selectedMoment != null
-        ? S.tap.selectedMoment
-        : (curLn ? curLn.start : null);
-      const info = J.getNextOptimalMoment(S.audio, S.plan && S.plan.beats, t, targetAnchor, 2.2);
-      if (info && info.next) {
-        const d = info.next.deltaSec;
-        const c = tapCopy();
-        cueEl.hidden = false;
-        const isNow = Math.abs(d) <= 0.085;
-        const isSoon = d > 0.085 && d <= 0.85;
-        cueEl.classList.toggle('is-optimal', isNow);
-        cueEl.classList.toggle('is-approaching', isSoon);
-        if (isNow) cueEl.textContent = c.momentNow;
-        else if (d > 0) cueEl.textContent = `${c.momentApproach} ${d.toFixed(2)}s · ${info.next.score}%`;
-        else cueEl.textContent = `${info.next.score}% · ${J.fmtTime(info.next.time)}`;
-      } else {
-        cueEl.hidden = true;
-      }
+    if (optInfo && optInfo.next) {
+      const d = optInfo.next.deltaSec;
+      const c = tapCopy();
+      cueEl.hidden = false;
+      const isNow = Math.abs(d) <= 0.085;
+      const isSoon = d > 0.085 && d <= 0.85;
+      cueEl.classList.toggle('is-optimal', isNow);
+      cueEl.classList.toggle('is-approaching', isSoon);
+      if (isNow) cueEl.textContent = c.momentNow;
+      else if (d > 0) cueEl.textContent = `${c.momentApproach} ${d.toFixed(2)}s · ${optInfo.next.score}%`;
+      else cueEl.textContent = `${optInfo.next.score}% · ${J.fmtTime(optInfo.next.time)}`;
     } else {
       cueEl.hidden = true;
     }
@@ -87051,7 +87962,7 @@ function refreshTapStepDetails() {
       const prevLn = tap.i > 0 ? L[tap.i - 1] : null;
       const minB = prevLn ? Math.max(0, prevLn.start + 0.15) : 0;
       const maxB = Math.max(minB + 0.8, (ln.end || ln.start + 2.5) + 1.8);
-      const found = J.findOptimalSyncMoments(S.audio, S.plan.beats, ln, { minBound: minB, maxBound: maxB, limit: 3 });
+      const found = J.findOptimalSyncMoments(S.audio, S.plan.beats, ln, { minBound: minB, maxBound: maxB, limit: 3, subdiv: tap.subdiv || 1 });
       const best = found && found.best;
       if (best) {
         tap.bestMoment = best.time;
@@ -87267,8 +88178,9 @@ function autoAnchorAllTapLines() {
   const LE = S.project.timing.lineEnds;
   let anchoredCount = 0;
   let avgScore = 0;
+  const subdiv = S.tap ? (S.tap.subdiv || 1) : 1;
   if (J.autoAnchorAllLinesOptimal) {
-    const res = J.autoAnchorAllLinesOptimal(S.audio, S.plan.beats, L, LT, true);
+    const res = J.autoAnchorAllLinesOptimal(S.audio, S.plan.beats, L, LT, true, subdiv);
     Object.assign(LT, res.lineTimes);
     anchoredCount = res.anchoredCount;
     avgScore = res.avgScore;
@@ -87281,10 +88193,11 @@ function autoAnchorAllTapLines() {
     const nextS = i + 1 < L.length && LT[i + 1] != null ? LT[i + 1] - 0.03 : ln.end;
     const e = LE[i] != null ? LE[i] : Math.max(s + 0.25, Math.min(ln.visEnd || ln.end, nextS));
     const words = getEditableWords(i);
-    if (words.length && S.audio && J.optimizeLineVocalCoordination) {
-      S.project.timing.wordTimes[i] = J.optimizeLineVocalCoordination(
-        S.audio, words, s, e, ln.language || globalLang, (ln.meta && ln.meta.speaker) || 'Lead'
-      );
+    const spk = (ln.meta && ln.meta.speaker) || 'Lead';
+    if (words.length && S.audio && (J.coordinatePhraseWordsPro || J.optimizeLineVocalCoordination)) {
+      S.project.timing.wordTimes[i] = J.coordinatePhraseWordsPro
+        ? J.coordinatePhraseWordsPro(S.audio, S.plan.beats, words, s, e, ln.language || globalLang, { speaker: spk, subdiv })
+        : J.optimizeLineVocalCoordination(S.audio, words, s, e, ln.language || globalLang, spk);
     }
   }
   if (S.tap) {
@@ -87346,14 +88259,18 @@ function quickAnalyzeVoiceStep1() {
     if (vocalTimes) Object.assign(S.project.timing.lineTimes, vocalTimes);
   }
   const globalLang = J.resolveLang ? J.resolveLang(S.project) : 'auto';
+  const subdiv = S.tap ? (S.tap.subdiv || 1) : 1;
   L.forEach((ln, i) => {
     if (!ln || ln.interlude) return;
     const words = getEditableWords(i);
     if (!words.length) return;
     const s = S.project.timing.lineTimes[i] ?? ln.start;
     const e = S.project.timing.lineEnds[i] ?? ln.end;
-    if (J.optimizeLineVocalCoordination) {
-      S.project.timing.wordTimes[i] = J.optimizeLineVocalCoordination(S.audio, words, s, e, ln.language || globalLang, (ln.meta && ln.meta.speaker) || 'Lead');
+    const spk = (ln.meta && ln.meta.speaker) || 'Lead';
+    if (J.coordinatePhraseWordsPro) {
+      S.project.timing.wordTimes[i] = J.coordinatePhraseWordsPro(S.audio, S.plan.beats, words, s, e, ln.language || globalLang, { speaker: spk, subdiv });
+    } else if (J.optimizeLineVocalCoordination) {
+      S.project.timing.wordTimes[i] = J.optimizeLineVocalCoordination(S.audio, words, s, e, ln.language || globalLang, spk);
     }
   });
   replan();
@@ -87376,18 +88293,20 @@ function resetTapSession() {
       if (d.hadLineStart != null) LT[d.li] = d.hadLineStart; else delete LT[d.li];
       if (d.hadLineEnd != null) LE[d.li] = d.hadLineEnd; else delete LE[d.li];
     } else if (d.kind === 'line') {
+      if (d.hadWords) WT[d.i] = d.hadWords;
       if (d.had != null) LT[d.i] = d.had; else delete LT[d.i];
       if (d.hadEnd != null) LE[d.i] = d.hadEnd; else delete LE[d.i];
     }
   }
   S.tap.done = [];
+  S.tap.hitPins = [];
   S.tap.i = S.tap.from || 0;
   S.tap.wi = 0;
   S.tap.holding = null;
   S.tap.finishOnRelease = false;
   S.tap.momentApplied = false;
   S.tap.refinedApplied = false;
-  S.tap.stats = { count: 0, proHits: 0, absErrSum: 0, lastDriftMs: null, lastHitAt: 0 };
+  S.tap.stats = { count: 0, proHits: 0, absErrSum: 0, lastDriftMs: null, lastHitAt: 0, drifts: [] };
   replan();
   setTapStep(S.audio ? 2 : 1);
   updateTap();
@@ -87423,13 +88342,14 @@ function applyBestMomentToLine(sec = null, targetLi = null) {
   ensureTimingMaps();
   const LT = S.project.timing.lineTimes;
   const LE = S.project.timing.lineEnds;
+  const subdiv = S.tap ? (S.tap.subdiv || 1) : 1;
 
   let bestTime = Number.isFinite(Number(sec)) ? Number(sec) : null;
   if (bestTime == null && J.findOptimalSyncMoments && (S.audio || (S.plan.beats && S.plan.beats.length))) {
     const prevLn = li > 0 ? L[li - 1] : null;
     const minB = prevLn ? Math.max(0, prevLn.start + 0.12) : 0;
     const maxB = Math.max(minB + 0.6, (ln.end || ln.start + 2.2) + 1.5);
-    const res = J.findOptimalSyncMoments(S.audio, S.plan.beats, ln, { minBound: minB, maxBound: maxB, limit: 1 });
+    const res = J.findOptimalSyncMoments(S.audio, S.plan.beats, ln, { minBound: minB, maxBound: maxB, limit: 1, subdiv });
     if (res && res.best) bestTime = res.best.time;
   }
   if (bestTime == null) bestTime = ln.start;
@@ -87440,14 +88360,15 @@ function applyBestMomentToLine(sec = null, targetLi = null) {
   const oldDur = Math.max(0.45, (ln.visEnd || ln.end) - ln.start);
   LT[li] = snapped;
   if (LE[li] != null && LE[li] <= snapped + 0.15) LE[li] = +(snapped + oldDur).toFixed(3);
-  if (S.audio && !ln.interlude && J.optimizeLineVocalCoordination) {
+  if (S.audio && !ln.interlude && (J.coordinatePhraseWordsPro || J.optimizeLineVocalCoordination)) {
     const words = getEditableWords(li);
     if (words.length) {
       const endEst = LE[li] != null ? LE[li] : +(snapped + oldDur).toFixed(3);
-      S.project.timing.wordTimes[li] = J.optimizeLineVocalCoordination(
-        S.audio, words, snapped, endEst, ln.language || (J.resolveLang ? J.resolveLang(S.project) : 'auto'),
-        (ln.meta && ln.meta.speaker) || 'Lead'
-      );
+      const spk = (ln.meta && ln.meta.speaker) || 'Lead';
+      const langCode = ln.language || (J.resolveLang ? J.resolveLang(S.project) : 'auto');
+      S.project.timing.wordTimes[li] = J.coordinatePhraseWordsPro
+        ? J.coordinatePhraseWordsPro(S.audio, S.plan.beats, words, snapped, endEst, langCode, { speaker: spk, subdiv })
+        : J.optimizeLineVocalCoordination(S.audio, words, snapped, endEst, langCode, spk);
     }
   }
   if (S.tap) {
@@ -87475,6 +88396,7 @@ async function optimizeAllCoordinationFromTap() {
   const LT = S.project.timing.lineTimes;
   const LE = S.project.timing.lineEnds;
   const globalLang = J.resolveLang ? J.resolveLang(S.project) : 'auto';
+  const subdiv = S.tap ? (S.tap.subdiv || 1) : 1;
   let linesUpdated = 0;
 
   for (let i = 0; i < L.length; i++) {
@@ -87488,6 +88410,7 @@ async function optimizeAllCoordinationFromTap() {
         minBound: Math.max(prevS, curS - 0.35),
         maxBound: curS + 0.35,
         limit: 1,
+        subdiv,
       });
       if (opt && opt.best && opt.best.score >= 68) LT[i] = opt.best.time;
     }
@@ -87495,10 +88418,11 @@ async function optimizeAllCoordinationFromTap() {
     const nextS = i + 1 < L.length && LT[i + 1] != null ? LT[i + 1] - 0.03 : ln.end;
     const endT = LE[i] != null ? LE[i] : Math.max(startT + 0.25, Math.min(ln.visEnd || ln.end, nextS));
     const words = getEditableWords(i);
-    if (words.length && J.optimizeLineVocalCoordination) {
-      S.project.timing.wordTimes[i] = J.optimizeLineVocalCoordination(
-        S.audio, words, startT, endT, ln.language || globalLang, (ln.meta && ln.meta.speaker) || 'Lead'
-      );
+    const spk = (ln.meta && ln.meta.speaker) || 'Lead';
+    if (words.length && (J.coordinatePhraseWordsPro || J.optimizeLineVocalCoordination)) {
+      S.project.timing.wordTimes[i] = J.coordinatePhraseWordsPro
+        ? J.coordinatePhraseWordsPro(S.audio, S.plan.beats, words, startT, endT, ln.language || globalLang, { speaker: spk, subdiv })
+        : J.optimizeLineVocalCoordination(S.audio, words, startT, endT, ln.language || globalLang, spk);
       linesUpdated++;
     }
   }
@@ -87562,6 +88486,7 @@ function startTap(from = 0, wordFrom = 0) {
     mode: opt.mode,
     rate: opt.rate,
     snapMode: opt.snapMode,
+    subdiv: opt.subdiv || 1,
     latencyMode: opt.latencyMode,
     latencyMs: opt.latencyMs,
     learnedLatMs: opt.learnedLatMs,
@@ -87570,23 +88495,27 @@ function startTap(from = 0, wordFrom = 0) {
     count: opt.count,
     click: opt.click,
     loopLine: false,
+    radarHoverSec: null,
     done: [],
+    hitPins: [],
     holding: null,
     finishOnRelease: false,
     lastBeatIdx: -1,
-    stats: { count: 0, proHits: 0, absErrSum: 0, lastDriftMs: null, lastHitAt: 0 },
+    stats: { count: 0, proHits: 0, absErrSum: 0, lastDriftMs: null, lastHitAt: 0, drifts: [] },
   };
   S.tap.chronoTimer = setInterval(() => {
-    if (S.tap) syncTapChronos();
+    if (S.tap) syncTapChronos(true);
   }, 120);
   applyTapLabels();
   $('tapPanel').hidden = false;
   $('btnTap').setAttribute('aria-pressed', 'true');
   if (typeof syncAiActionButtonsState === 'function') syncAiActionButtonsState();
   $('tapPanel').classList.remove('compact');
+  if ($('tapSkillsAdvice')) $('tapSkillsAdvice').hidden = true;
   if ($('tapMode')) $('tapMode').value = opt.mode;
   if ($('tapRate')) $('tapRate').value = String(opt.rate);
   if ($('tapSnapMode')) $('tapSnapMode').value = opt.snapMode;
+  if ($('tapBeatSubdiv')) $('tapBeatSubdiv').value = String(opt.subdiv || 1);
   if ($('tapLatency')) $('tapLatency').value = String(opt.latencyMode);
   if ($('tapAutoMicro')) $('tapAutoMicro').checked = opt.autoMicro;
   if ($('tapHoldEnd')) $('tapHoldEnd').checked = opt.holdEnd;
@@ -87686,6 +88615,10 @@ function tapNow() {
       }
       S.project.timing.wordTimes[li] = words;
       for (const k of Object.keys(LT)) if (+k > li && LT[k] <= res.t + 0.15) delete LT[k];
+      if (Array.isArray(tap.hitPins)) {
+        tap.hitPins.push({ time: res.t, driftMs: tap.stats ? (tap.stats.lastDriftMs || 0) : 0 });
+        if (tap.hitPins.length > 32) tap.hitPins.shift();
+      }
       tap.holding = tap.holdEnd ? { kind: 'word', li, wi, start: res.t, wallAt: performance.now() } : null;
       tap.cl = li; tap.ck = 1;
       if (wi + 1 < words.length) {
@@ -87708,20 +88641,44 @@ function tapNow() {
   const minLineStart = li > 0 && LT[li - 1] != null ? LT[li - 1] + 0.08 : 0;
   const res = refineTapTime(S.t, minLineStart);
   if ($('tapSnapNote')) $('tapSnapNote').textContent = res.note;
-  tap.done.push({ kind: 'line', i: li, had: LT[li], hadEnd: LE[li] });
+  const prevCurWords = !ln.interlude ? JSON.parse(JSON.stringify(getEditableWords(li))) : null;
+  tap.done.push({ kind: 'line', i: li, had: LT[li], hadEnd: LE[li], hadWords: prevCurWords });
   LT[li] = res.t;
   for (const k of Object.keys(LT)) if (+k > li && LT[k] <= res.t + 0.15) delete LT[k];
+  if (Array.isArray(tap.hitPins)) {
+    tap.hitPins.push({ time: res.t, driftMs: tap.stats ? (tap.stats.lastDriftMs || 0) : 0 });
+    if (tap.hitPins.length > 32) tap.hitPins.shift();
+  }
+  // Keep line li's own word timings coupled immediately with the newly tapped entry res.t
+  if (!ln.interlude && prevCurWords && prevCurWords.length) {
+    const oldStart = Number.isFinite(Number(prevCurWords[0].start)) ? Number(prevCurWords[0].start) : ln.start;
+    const shiftSec = res.t - oldStart;
+    if (Math.abs(shiftSec) >= 0.015) {
+      const shiftedWords = prevCurWords.map((w, idx) => {
+        const cloned = Object.assign({}, w);
+        const dur = Math.max(0.06, (Number(cloned.end) || oldStart + 0.2) - (Number(cloned.start) || oldStart));
+        const ns = +Math.max(idx === 0 ? res.t : 0, (Number(cloned.start) || oldStart) + shiftSec).toFixed(3);
+        const ne = +Math.max(ns + 0.05, ns + dur).toFixed(3);
+        cloned.start = idx === 0 ? res.t : ns;
+        cloned.end = +Math.max(cloned.start + 0.05, ne).toFixed(3);
+        rescaleWordChars(cloned, cloned.start, cloned.end);
+        return cloned;
+      });
+      S.project.timing.wordTimes[li] = shiftedWords;
+    }
+  }
   // When user taps line li, previous phrase li-1 now has a known end boundary — micro-align its words acoustically!
-  if (tap.autoMicro && li > 0 && L[li - 1] && !L[li - 1].interlude && S.audio && J.alignLineWordsAnchored) {
+  if (tap.autoMicro && li > 0 && L[li - 1] && !L[li - 1].interlude && S.audio && (J.coordinatePhraseWordsPro || J.alignLineWordsAnchored)) {
     const prevLn = L[li - 1];
     const pStart = LT[li - 1] != null ? LT[li - 1] : prevLn.start;
     const pEnd = LE[li - 1] != null ? LE[li - 1] : Math.max(pStart + 0.2, res.t - 0.025);
     const prevWords = getEditableWords(li - 1);
     if (prevWords.length) {
-      S.project.timing.wordTimes[li - 1] = J.alignLineWordsAnchored(
-        S.audio, prevWords, pStart, pEnd, prevLn.language || (J.resolveLang ? J.resolveLang(S.project) : 'auto'),
-        (prevLn.meta && prevLn.meta.speaker) || 'Lead'
-      );
+      const spk = (prevLn.meta && prevLn.meta.speaker) || 'Lead';
+      const langCode = prevLn.language || (J.resolveLang ? J.resolveLang(S.project) : 'auto');
+      S.project.timing.wordTimes[li - 1] = J.coordinatePhraseWordsPro
+        ? J.coordinatePhraseWordsPro(S.audio, S.plan.beats, prevWords, pStart, pEnd, langCode, { speaker: spk, subdiv: tap.subdiv || 1 })
+        : J.alignLineWordsAnchored(S.audio, prevWords, pStart, pEnd, langCode, spk);
     }
   }
   tap.holding = tap.holdEnd ? { kind: 'line', li, start: res.t, wallAt: performance.now() } : null;
@@ -87867,12 +88824,16 @@ function tapBack() {                    // 1つ戻る: undo the last tap and jum
     }
     S.tap.i = d.li; S.tap.wi = d.wi;
   } else {
+    if (d.hadWords) S.project.timing.wordTimes[d.i] = d.hadWords;
     if (d.had != null) LT[d.i] = d.had; else delete LT[d.i];
     if (d.hadEnd != null) LE[d.i] = d.hadEnd; else delete LE[d.i];
     S.tap.i = d.i; S.tap.wi = 0;
     const prev = [...S.tap.done].reverse().find(x => x.kind === 'line');
     S.tap.cl = prev ? prev.i : null;
     S.tap.ck = 1 + S.tap.done.filter(x => (x.cut || x.kind === 'cut') && prev && x.li === prev.i).length;
+  }
+  if ((d.kind === 'line' || d.kind === 'word') && Array.isArray(S.tap.hitPins) && S.tap.hitPins.length) {
+    S.tap.hitPins.pop();
   }
   S.tap.holding = null; S.tap.finishOnRelease = false;
   replan(); updateTap();
@@ -88537,13 +89498,19 @@ function syncAiActionButtonsState() {
   }
   if (btap) {
     const hasLines = !!(S.plan && S.plan.lines && S.plan.lines.length);
+    const ready = !S.tap ? getTapReadinessSummary() : null;
+    const score = ready ? ready.avgScore : (S.tapLastSummary && Number.isFinite(S.tapLastSummary.avgScore) ? S.tapLastSummary.avgScore : null);
     btap.classList.toggle('is-ready', hasLines && !activeKind);
+    btap.classList.toggle('is-high', !S.tap && score != null && score >= 80);
+    btap.classList.toggle('is-needs-sync', !S.tap && score != null && score < 72);
     btap.setAttribute('aria-pressed', S.tap ? 'true' : 'false');
     btap.disabled = Boolean(activeKind);
     const stepTag = $('btnTapStepTag');
     if (stepTag) {
       const c = tapCopy();
-      stepTag.textContent = S.tap ? `${c.btnStepActive} ${S.tap.step || 4}/6` : c.btnStepIdle;
+      stepTag.textContent = S.tap
+        ? `${c.btnStepActive} ${S.tap.step || 4}/6`
+        : (ready && ready.totalLines > 0 ? `${c.btnStepIdle} · ${ready.avgScore}%` : c.btnStepIdle);
     }
   }
 }
@@ -89678,6 +90645,48 @@ function bind() {
     updateTap();
     if ($('tapBtn')) $('tapBtn').focus();
   });
+  if ($('tapBeatSubdiv')) $('tapBeatSubdiv').addEventListener('change', () => {
+    saveTapOpts();
+    if (!S.tap) return;
+    const val = parseInt($('tapBeatSubdiv').value, 10);
+    S.tap.subdiv = [1, 2, 4].includes(val) ? val : 1;
+    updateTap();
+    if ($('tapBtn')) $('tapBtn').focus();
+  });
+  const tapRadarCvs = $('tapRadarCanvas');
+  if (tapRadarCvs) {
+    tapRadarCvs.addEventListener('pointermove', e => {
+      if (!S.tap) return;
+      S.tap.radarHoverSec = getTapRadarTimeFromEvent(e);
+      if (!S.playing) updateTapTelemetry(S.t);
+    });
+    tapRadarCvs.addEventListener('pointerleave', () => {
+      if (!S.tap) return;
+      S.tap.radarHoverSec = null;
+      if (!S.playing) updateTapTelemetry(S.t);
+    });
+    tapRadarCvs.addEventListener('click', e => {
+      const sec = getTapRadarTimeFromEvent(e);
+      if (sec == null || !S.tap) return;
+      if (e.shiftKey) {
+        let snapT = sec;
+        if (S.audio && J.getNextOptimalMoment) {
+          const opt = J.getNextOptimalMoment(S.audio, S.plan && S.plan.beats, sec - 0.12, null, 0.35, S.tap.subdiv || 1);
+          const near = opt && opt.markers && opt.markers.find(m => Math.abs(m.time - sec) <= 0.16);
+          if (near) snapT = near.time;
+        }
+        applyBestMomentToLine(snapT);
+      } else {
+        seek(Math.max(0, sec));
+        updateTapTelemetry(S.t);
+      }
+    });
+    tapRadarCvs.addEventListener('dblclick', e => {
+      const sec = getTapRadarTimeFromEvent(e);
+      if (sec == null || !S.tap) return;
+      applyBestMomentToLine(sec);
+    });
+  }
   if ($('tapLatency')) $('tapLatency').addEventListener('change', () => {
     saveTapOpts();
     if (!S.tap) return;
@@ -89785,12 +90794,16 @@ function bind() {
   if ($('tapShiftEarly10')) $('tapShiftEarly10').addEventListener('click', () => { shiftTapPhraseWords(-10); });
   if ($('tapShiftLate10')) $('tapShiftLate10').addEventListener('click', () => { shiftTapPhraseWords(10); });
   if ($('tapShiftLate50')) $('tapShiftLate50').addEventListener('click', () => { shiftTapPhraseWords(50); });
+  if ($('tapSnapPeakBtn')) $('tapSnapPeakBtn').addEventListener('click', () => { snapTapLinePeak(); });
   if ($('tapSnapTailBtn')) $('tapSnapTailBtn').addEventListener('click', () => { snapTapLineTail(); });
+  if ($('tapSnapCutsBtn')) $('tapSnapCutsBtn').addEventListener('click', () => { autoSnapTapCuts(); });
   if ($('tapPhraseBestMoment')) $('tapPhraseBestMoment').addEventListener('click', () => {
     applyBestMomentToLine();
     if ($('tapBtn')) $('tapBtn').focus();
   });
+  if ($('tapPropagateGrooveBtn')) $('tapPropagateGrooveBtn').addEventListener('click', () => propagateTapGroove());
   if ($('tapOptimizeAllBtn')) $('tapOptimizeAllBtn').addEventListener('click', () => optimizeAllCoordinationFromTap());
+  if ($('tapSkillsCoachBtn')) $('tapSkillsCoachBtn').addEventListener('click', () => runTapSkillsCoach());
   if ($('tapJumpWeakestBtn')) $('tapJumpWeakestBtn').addEventListener('click', () => {
     if (S.tap && S.tap.lastAudit && S.tap.lastAudit.weakestLineIdx >= 0) {
       S.tap.i = S.tap.lastAudit.weakestLineIdx;
@@ -90199,6 +91212,13 @@ function bind() {
     if (S.tap && e.code === 'ArrowLeft' && !typing) { e.preventDefault(); tapRewind(); return; }
     if (S.tap && e.code === 'Escape') { pause(); stopTap(); return; }
     if (e.code === 'Escape' && document.querySelector('.col-stage.is-karaoke-fs')) { e.preventDefault(); toggleKaraokeFullscreen(false); return; }
+    if (S.tap && e.code === 'BracketLeft' && !typing) { e.preventDefault(); shiftTapPhraseWords(-10); return; }
+    if (S.tap && e.code === 'BracketRight' && !typing) { e.preventDefault(); shiftTapPhraseWords(10); return; }
+    if (S.tap && /^Digit[1-6]$/.test(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey && !typing) {
+      e.preventDefault();
+      setTapStep(parseInt(e.code.slice(-1), 10));
+      return;
+    }
     if (S.tap && e.code === 'Backspace' && !typing) { e.preventDefault(); tapBack(); return; }
     if (S.tap && e.code === 'Tab' && !typing) { e.preventDefault(); tapCut(); return; }
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !typing && !S.tap) { e.preventDefault(); edGo(e.shiftKey ? 1 : -1); return; }

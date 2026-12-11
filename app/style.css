@@ -1176,6 +1176,20 @@ h3 {
   background: rgba(2, 6, 23, 0.34);
   border-color: rgba(191, 219, 254, 0.42);
 }
+#btnTap.is-high:not([aria-pressed="true"]) {
+  border-color: rgba(52, 211, 153, 0.44);
+  box-shadow: 0 3px 12px rgba(16, 185, 129, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+#btnTap.is-high:not([aria-pressed="true"]) .tap-btn-step {
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.38);
+}
+#btnTap.is-needs-sync:not([aria-pressed="true"]) .tap-btn-step {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.42);
+}
 
 .tapbox {
   border: 1px solid rgba(10, 132, 255, 0.35);
@@ -4415,11 +4429,57 @@ button.chip { cursor: pointer; }
 .tap-radar {
   display: block;
   width: 100%;
-  height: 68px;
+  height: 76px;
   border-radius: 10px;
   background: #07090f;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.24);
   box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+  cursor: crosshair;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.tap-radar:hover {
+  border-color: rgba(125, 211, 252, 0.48);
+}
+.tap-radar:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+
+.tap-skills-advice {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 184, 76, 0.34);
+  background: rgba(15, 23, 42, 0.85);
+  display: grid;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+.tap-skills-advice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tap-skills-advice-head strong {
+  font-size: 11px;
+  color: #fde68a;
+}
+.tap-skills-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tap-skills-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  background: rgba(14, 165, 233, 0.14);
+  color: #bae6fd;
 }
 
 .tap-coord-strip {
@@ -4802,6 +4862,10 @@ button.exp-cancel:hover {
   #btnVocalSync,
   #btnVocalSync .ai-btn-ico,
   #btnTap,
+  .tap-beat-dot,
+  .tap-step-track i,
+  .tap-step-btn,
+  .tap-radar,
   #btnTerms,
   #btnTerms .terms-btn-ico,
   button.omakase {

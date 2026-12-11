@@ -519,3 +519,128 @@ test('Tri-lingual adaptive learner, differential alignment, PCM onset/closure sn
   assert.match(serverSrc, /previousLinesTail/);
 });
 
+test('Tap Studio parabolic sub-frame refinement, O(log N) peak cache, beat subdivisions, groove propagator & UI controls work cleanly', () => {
+  const J = loadAudioModule();
+
+  // 1) Parabolic vertex achieves <10ms sub-frame resolution between adjacent 100Hz bins
+  const attArr = new Float32Array(300);
+  attArr[149] = 0.72;
+  attArr[150] = 0.90;
+  attArr[151] = 0.84;
+  const subT = J.refinePeakParabolic100(attArr, 150, 100);
+  assert.ok(subT > 1.500 && subT < 1.505, `Expected sub-frame peak between 1.501 and 1.504, got ${subT}`);
+
+  // 2) Beat subdivision grid & O(log N) cached peak lookup
+  const grid = J.buildBeatSubdivisionGrid([1.0, 1.5, 2.0, 2.5, 3.0], 2);
+  assert.equal(grid.length, 9);
+  assert.equal(grid[1].time, 1.25);
+  assert.equal(grid[0].isDownbeat, true);
+  assert.equal(grid[2].isDownbeat, false);
+
+  const fineRate = 100;
+  const nFrames = 800;
+  const vocalEnv100 = new Float32Array(nFrames);
+  const wordAttack100 = new Float32Array(nFrames);
+  for (let i = 123; i < 200; i++) vocalEnv100[i] = 0.8;
+  wordAttack100[124] = 0.72;
+  wordAttack100[125] = 0.94;
+  wordAttack100[126] = 0.80;
+  const beats = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0];
+  const analysis = { duration: 8.0, fineRate, vocalEnv100, wordAttack100, beats };
+
+  const cachedPeaks = J.getOptimalPeakCache(analysis, beats, 2);
+  assert.ok(Array.isArray(cachedPeaks) && cachedPeaks.length >= 1);
+  assert.ok(analysis._optPeakCache && Array.isArray(analysis._optPeakCache.peaks));
+
+  const optNext = J.getNextOptimalMoment(analysis, beats, 1.0, null, 2.0, 2);
+  assert.ok(optNext.next && Math.abs(optNext.next.time - 1.25) <= 0.04, `Subdiv 1/2 peak should fuse at ~1.25s, got ${optNext.next && optNext.next.time}`);
+  assert.equal(optNext.next.converged, true);
+
+  // 3) Tap-driven rhythmic groove propagator learns user offset and projects monotonic lines
+  const lines = [
+    { text: 'Ligne un', start: 1.0, end: 1.8, interlude: false },
+    { text: 'Ligne deux', start: 2.0, end: 2.8, interlude: false },
+    { text: 'Ligne trois', start: 3.0, end: 3.9, interlude: false },
+    { text: 'Ligne quatre', start: 4.0, end: 4.9, interlude: false },
+  ];
+  const propagated = J.propagateGrooveFromTaps(
+    analysis,
+    beats,
+    lines,
+    [{ kind: 'line', i: 0 }, { kind: 'line', i: 1 }],
+    { 0: 1.04, 1: 2.04 },
+    { subdiv: 2, fromLine: 0 },
+  );
+  assert.equal(propagated.grooveOffsetMs, 40);
+  assert.equal(propagated.propagatedCount, 2);
+  assert.ok(propagated.lineTimes[2] > propagated.lineTimes[1]);
+  assert.ok(propagated.lineTimes[3] > propagated.lineTimes[2]);
+
+  // 4) Built HTML & UI bindings include interactive radar, line-coupled shift, groove propagator, and real Skills Coach
+  const indexHtml = readText('index.html');
+  const enHtml = readText('en/index.html');
+  const ui = readText('src/12_ui.js');
+  for (const id of ['tapBeatSubdiv', 'tapSnapPeakBtn', 'tapPropagateGrooveBtn', 'tapSkillsCoachBtn', 'tapSkillsAdvice']) {
+    assert.match(indexHtml, new RegExp(`id="${id}"`));
+    assert.match(enHtml, new RegExp(`id="${id}"`));
+  }
+  assert.match(ui, /function getTapRadarTimeFromEvent\(/);
+  assert.match(ui, /function snapTapLinePeak\(/);
+  assert.match(ui, /function propagateTapGroove\(/);
+  assert.match(ui, /async function runTapSkillsCoach\(/);
+  assert.match(ui, /fetch\('\/api\/skills\/load-context'/);
+  assert.match(ui, /BracketLeft/);
+  assert.match(ui, /BracketRight/);
+});
+
+test('Word+Beat pro coordinator, auto video-cut beat/voice alignment, live #btnTap readiness, and dynamic 20-skill coach work end-to-end', () => {
+  const J = loadAudioModule();
+  const fineRate = 100;
+  const nFrames = 600;
+  const vocalEnv100 = new Float32Array(nFrames);
+  const wordAttack100 = new Float32Array(nFrames);
+  const voicing100 = new Float32Array(nFrames);
+
+  for (let f = 100; f < 420; f++) {
+    vocalEnv100[f] = 0.78;
+    voicing100[f] = 0.85;
+  }
+  wordAttack100[100] = 0.90;
+  wordAttack100[199] = 0.72;
+  wordAttack100[200] = 0.92;
+  wordAttack100[201] = 0.80;
+  wordAttack100[300] = 0.88;
+
+  const beats = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0];
+  const analysis = { duration: 6.0, fineRate, vocalEnv100, wordAttack100, voicing100, beats };
+
+  // 1) Beat + Subdivision + Vocal word coordinator snaps beat-adjacent words monotonically
+  const wordsIn = [
+    { text: 'Chanter', start: 1.0, end: 1.97 },
+    { text: 'toujours', start: 2.03, end: 3.0 },
+  ];
+  const proWords = J.coordinatePhraseWordsPro(analysis, beats, wordsIn, 1.0, 3.0, 'fr', { subdiv: 2 });
+  assert.equal(proWords.length, 2);
+  assert.ok(Math.abs(proWords[1].start - 2.0) <= 0.045, `Expected word "toujours" to coordinate near 2.0s beat+vocal fusion, got ${proWords[1].start}`);
+  assert.ok(proWords[0].end <= proWords[1].start);
+  assert.ok(proWords.every((w) => (w.end - w.start) >= 0.045));
+
+  // 2) Auto video-cut alignment snaps internal "/" cuts onto vocal + beat peaks within bounds
+  const cutRes = J.suggestCutTimesOnMusic(analysis, beats, { start: 1.0, end: 3.6 }, 3, 2);
+  assert.equal(cutRes.offsets.length, 2);
+  assert.ok(cutRes.cutTime[1] > 0.2 && cutRes.cutTime[2] > cutRes.cutTime[1]);
+  assert.ok(Math.abs((1.0 + cutRes.cutTime[1]) - 2.0) <= 0.12, `Cut 1 should anchor near 2.0s fusion peak, got ${1.0 + cutRes.cutTime[1]}`);
+  assert.equal(cutRes.alignedToBeats, true);
+
+  // 3) UI & built editions include tapSnapCutsBtn, readiness summary, hit pins, throttled chronos, and dynamic /api/skills/select
+  const indexHtml = readText('index.html');
+  const enHtml = readText('en/index.html');
+  const ui = readText('src/12_ui.js');
+  assert.match(indexHtml, /id="tapSnapCutsBtn"/);
+  assert.match(enHtml, /id="tapSnapCutsBtn"/);
+  assert.match(ui, /function getTapReadinessSummary\(/);
+  assert.match(ui, /function autoSnapTapCuts\(/);
+  assert.match(ui, /tap\._chronoEls/);
+  assert.match(ui, /tap\.hitPins/);
+  assert.match(ui, /fetch\('\/api\/skills\/select'/);
+});

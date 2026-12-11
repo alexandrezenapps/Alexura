@@ -1,8 +1,8 @@
 // server.ts
 import express3 from "express";
-import path9 from "path";
+import path10 from "path";
 import { fileURLToPath } from "url";
-import { GoogleGenAI as GoogleGenAI3, Type as Type3 } from "@google/genai";
+import { GoogleGenAI as GoogleGenAI3, ThinkingLevel, Type as Type3 } from "@google/genai";
 
 // server/routes/pipelineRoutes.ts
 import express from "express";
@@ -689,7 +689,13 @@ async function transcribeSingleWindow(params) {
             }
           },
           {
-            text: `Transcribe the vocals/lyrics heard in this audio clip (clip duration: ${winDur.toFixed(2)}s, language hint: ${params.langHint || "auto"}). Keep original sung language(s) verbatim without translating. Mark unintelligible passages as [UNCLEAR] and instrumental-only sections as [INSTRUMENTAL]. Do not hallucinate lyrics.`
+            text: `Listen closely as a specialized multilingual SINGING & SPEECH recognition model (clip duration: ${winDur.toFixed(2)}s, language hint: ${params.langHint || "auto"}).
+LINGUISTIC PRECISION RULES:
+- Transcribe EVERY sung or spoken phrase verbatim in its exact original language(s) & native script (French, Mandarin/Cantonese Chinese Simplified or Traditional, English, Japanese, Korean, Spanish, etc.). Preserve mid-song or mid-line code-switching without translating.
+- FRENCH: Preserve elisions/apostrophes (j'ai, t'aime, qu'on, c'est, l'ombre, d'un, jusqu'\xE0), full accents & ligatures (\xE9, \xE8, \xEA, \xEB, \xE0, \xE2, \xE7, \xF9, \xFB, \xEE, \xEF, \xF4, \u0153), and resolve sung liaisons naturally without merging words.
+- CHINESE (\u7B80\u4F53/\u7E41\u9AD4): Output crisp continuous Hanzi without spurious spaces between characters; choose contextually accurate tonal homophones matching poetic lyrics (e.g. \u5728/\u518D, \u7684/\u5F97/\u5730, \u4ED6/\u5979/\u5B83, \u5FC3/\u661F).
+- ENGLISH: Preserve authentic singing contractions (I'm, don't, won't, 'cause, gonna, wanna, runnin') cleanly.
+- Mark pure instrumental passages as [INSTRUMENTAL]. If a phrase is masked/inaudible, mark [UNCLEAR] instead of inventing words.`
           }
         ]
       }
@@ -708,7 +714,8 @@ async function transcribeSingleWindow(params) {
           }
         },
         {
-          text: `Given this verbatim transcript and audio clip (clip duration ${winDur.toFixed(2)}s starting at 0.000s relative to this clip), organize it into chronological lyric lines with estimated phrase [start, end] seconds strictly within [0, ${winDur.toFixed(2)}].
+          text: `Given this verbatim singing transcript and audio clip (clip duration ${winDur.toFixed(2)}s starting at 0.000s relative to this clip), organize it into chronological karaoke lyric lines with accurate vocal onset [start, end] seconds strictly within [0, ${winDur.toFixed(2)}].
+Verify French diacritics/elisions, Chinese Simplified/Traditional consistency & homophones, English contractions, and multilingual code-switching.
 Transcript:
 ${transcriptText || "[No clear lyrics detected]"}
 
@@ -2166,6 +2173,17 @@ var STAGE_PROGRESS_PERCENT = {
   completed: 100,
   failed: 100
 };
+var DEFAULT_JOB_STEP_MESSAGES = {
+  queued: "Queued for processing",
+  validating: "Validating uploaded audio",
+  analyzing: "Analyzing audio timeline",
+  separating_vocals: "Separating vocal stems",
+  transcribing: "Transcribing singing lyrics",
+  aligning: "Aligning word boundaries",
+  validating_alignment: "Validating alignment bounds",
+  completed: "Processing completed",
+  failed: "Processing failed"
+};
 var ALLOWED_JOB_TRANSITIONS = {
   queued: ["validating", "failed"],
   validating: ["analyzing", "failed"],
@@ -2181,35 +2199,60 @@ function canTransitionJobState(current, target) {
   return ALLOWED_JOB_TRANSITIONS[current].includes(target);
 }
 function transitionProcessingJob(job, nextState, message = "", error = null) {
-  if (!canTransitionJobState(job.state, nextState)) {
+  const currentState = job.status ?? job.state;
+  if (!canTransitionJobState(currentState, nextState)) {
     throw new Error(
-      `Illegal pipeline transition from '${job.state}' to '${nextState}'.`
+      `Illegal pipeline transition from '${currentState}' to '${nextState}'.`
     );
   }
   const now = (/* @__PURE__ */ new Date()).toISOString();
+  const nextProgress = STAGE_PROGRESS_PERCENT[nextState];
+  const resolvedStep = message && message.trim() || DEFAULT_JOB_STEP_MESSAGES[nextState];
   return {
     ...job,
+    songId: job.songId || job.audioId,
     state: nextState,
-    progressPercent: STAGE_PROGRESS_PERCENT[nextState],
+    status: nextState,
+    progressPercent: nextProgress,
+    progress: nextProgress,
+    currentStep: resolvedStep,
     error: nextState === "queued" ? null : error ?? job.error,
     transitions: [
-      ...job.transitions,
+      ...job.transitions || [],
       {
-        fromState: job.state,
+        fromState: currentState,
         toState: nextState,
-        message,
+        message: resolvedStep,
         timestamp: now
       }
     ],
     updatedAt: now
   };
 }
-function validateSpan(start, end, path10, issues, maxDuration) {
+function toCanonicalProcessingJob(job) {
+  const status = job.status ?? job.state;
+  const lastTransitionMsg = job.transitions && job.transitions.length > 0 ? job.transitions[job.transitions.length - 1]?.message : "";
+  const currentStep = job.currentStep && job.currentStep.trim() || lastTransitionMsg && lastTransitionMsg.trim() || DEFAULT_JOB_STEP_MESSAGES[status];
+  const progress = typeof job.progress === "number" ? job.progress : typeof job.progressPercent === "number" ? job.progressPercent : STAGE_PROGRESS_PERCENT[status];
+  const canonical = {
+    jobId: job.jobId,
+    songId: job.songId || job.audioId,
+    status,
+    progress: Math.max(0, Math.min(100, Math.round(progress))),
+    currentStep
+  };
+  if (job.error) {
+    canonical.error = job.error;
+  }
+  return canonical;
+}
+var VALID_PROCESSING_STATUSES = new Set(Object.keys(ALLOWED_JOB_TRANSITIONS));
+function validateSpan(start, end, path11, issues, maxDuration) {
   if (start === null && end === null) return;
   if (start === null !== (end === null)) {
     issues.push({
       code: "incomplete_timestamp_pair",
-      path: path10,
+      path: path11,
       message: "Both startSeconds and endSeconds must be numbers or both null."
     });
     return;
@@ -2219,21 +2262,21 @@ function validateSpan(start, end, path10, issues, maxDuration) {
   if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e < 0) {
     issues.push({
       code: "negative_timestamp",
-      path: path10,
+      path: path11,
       message: `Timestamps must be finite numbers >= 0.0s (got ${s}, ${e}).`
     });
   }
   if (e < s) {
     issues.push({
       code: "inverted_timestamp_range",
-      path: path10,
+      path: path11,
       message: `endSeconds (${e}) must be >= startSeconds (${s}).`
     });
   }
   if (maxDuration !== null && maxDuration > 0 && e > maxDuration + 0.05) {
     issues.push({
       code: "timestamp_exceeds_duration",
-      path: path10,
+      path: path11,
       message: `endSeconds (${e}) exceeds audio durationSeconds (${maxDuration}).`
     });
   }
@@ -2357,6 +2400,608 @@ function validateLyricsDocument(doc) {
     issues
   };
 }
+function roundSec(val) {
+  return Math.round(val * 1e3) / 1e3;
+}
+function validateAnalysisSegmentMapping(mapping, originalDurationSeconds) {
+  const issues = [];
+  const id = String(mapping?.analysis_segment_id || "").trim();
+  if (!id) {
+    issues.push({
+      code: "invalid_analysis_segment_id",
+      path: "analysis_segment_id",
+      message: "analysis_segment_id must be a non-empty string."
+    });
+  }
+  const fields = [
+    "analysis_start",
+    "analysis_end",
+    "original_start",
+    "original_end"
+  ];
+  for (const key of fields) {
+    const v = mapping[key];
+    if (!Number.isFinite(v) || v < 0) {
+      issues.push({
+        code: "negative_or_invalid_mapping_timestamp",
+        path: String(key),
+        message: `${String(key)} must be a finite number >= 0.`
+      });
+    }
+  }
+  if (Number.isFinite(mapping.analysis_start) && Number.isFinite(mapping.analysis_end) && mapping.analysis_end <= mapping.analysis_start) {
+    issues.push({
+      code: "invalid_analysis_span",
+      path: "analysis_end",
+      message: `analysis_end (${mapping.analysis_end}) must be > analysis_start (${mapping.analysis_start}).`
+    });
+  }
+  if (Number.isFinite(mapping.original_start) && Number.isFinite(mapping.original_end) && mapping.original_end <= mapping.original_start) {
+    issues.push({
+      code: "invalid_original_span",
+      path: "original_end",
+      message: `original_end (${mapping.original_end}) must be > original_start (${mapping.original_start}).`
+    });
+  }
+  if (typeof originalDurationSeconds === "number" && originalDurationSeconds > 0 && Number.isFinite(mapping.original_end) && mapping.original_end > originalDurationSeconds + 0.05) {
+    issues.push({
+      code: "mapping_exceeds_original_duration",
+      path: "original_end",
+      message: `original_end (${mapping.original_end}) exceeds audio duration (${originalDurationSeconds}s).`
+    });
+  }
+  return issues;
+}
+function remapAnalysisTimestampToOriginal(analysisTimeSec, mapping) {
+  const analysisSpan = Math.max(1e-6, mapping.analysis_end - mapping.analysis_start);
+  const originalSpan = Math.max(0, mapping.original_end - mapping.original_start);
+  const ratio = (analysisTimeSec - mapping.analysis_start) / analysisSpan;
+  const clampedRatio = Math.max(0, Math.min(1, ratio));
+  return roundSec(mapping.original_start + clampedRatio * originalSpan);
+}
+function remapSegmentAlignmentToOriginal(segment, mapping) {
+  const mapOpt = (v) => v === null || v === void 0 ? null : remapAnalysisTimestampToOriginal(v, mapping);
+  return {
+    ...segment,
+    start: mapOpt(segment.start),
+    end: mapOpt(segment.end),
+    words: (segment.words || []).map((word) => ({
+      ...word,
+      start: mapOpt(word.start),
+      end: mapOpt(word.end),
+      units: (word.units || []).map((unit) => ({
+        ...unit,
+        start: mapOpt(unit.start),
+        end: mapOpt(unit.end)
+      }))
+    }))
+  };
+}
+function validateCanonicalSongAlignment(doc) {
+  const issues = [];
+  if (!doc || typeof doc.song_id !== "string" || !doc.song_id.trim()) {
+    issues.push({
+      code: "invalid_song_id",
+      path: "song_id",
+      message: "song_id must be a non-empty string."
+    });
+  }
+  if (!Number.isFinite(doc.audio_duration) || doc.audio_duration < 0) {
+    issues.push({
+      code: "invalid_audio_duration",
+      path: "audio_duration",
+      message: "audio_duration must be a non-negative number in seconds."
+    });
+  }
+  const maxDur = doc.audio_duration > 0 ? doc.audio_duration : null;
+  let wordCount = 0;
+  let unitCount = 0;
+  let alignedSegmentCount = 0;
+  let unalignedWordCount = 0;
+  let prevSegEnd = null;
+  for (let sIdx = 0; sIdx < (doc.segments || []).length; sIdx += 1) {
+    const seg = doc.segments[sIdx];
+    const segPath = `segments[${sIdx}]`;
+    validateSpan(seg.start, seg.end, segPath, issues, maxDur);
+    if (seg.start !== null && seg.end !== null) {
+      alignedSegmentCount += 1;
+      if (prevSegEnd !== null && seg.start < prevSegEnd - 1e-3) {
+        issues.push({
+          code: "overlapping_or_non_monotonic_segment",
+          path: segPath,
+          message: `Segment start (${seg.start}s) precedes previous end (${prevSegEnd}s).`
+        });
+      }
+      prevSegEnd = seg.end;
+    }
+    let prevWordEnd = null;
+    for (let wIdx = 0; wIdx < (seg.words || []).length; wIdx += 1) {
+      const word = seg.words[wIdx];
+      wordCount += 1;
+      const wPath = `${segPath}.words[${wIdx}]`;
+      validateSpan(word.start, word.end, wPath, issues, maxDur);
+      for (const [k, v] of [
+        ["confidence", word.confidence],
+        ["alignment_confidence", word.alignment_confidence]
+      ]) {
+        if (v !== null && (!Number.isFinite(v) || v < 0 || v > 1)) {
+          issues.push({
+            code: "invalid_confidence_range",
+            path: `${wPath}.${k}`,
+            message: `${k} must be between 0.0 and 1.0.`
+          });
+        }
+      }
+      if (word.start === null && word.end === null) {
+        unalignedWordCount += 1;
+      } else if (word.start !== null && word.end !== null) {
+        if (seg.start !== null && word.start < seg.start - 1e-3) {
+          issues.push({
+            code: "word_before_segment_start",
+            path: wPath,
+            message: "Word start precedes segment start."
+          });
+        }
+        if (seg.end !== null && word.end > seg.end + 1e-3) {
+          issues.push({
+            code: "word_after_segment_end",
+            path: wPath,
+            message: "Word end exceeds segment end."
+          });
+        }
+        if (prevWordEnd !== null && word.start < prevWordEnd - 1e-3) {
+          issues.push({
+            code: "overlapping_or_non_monotonic_word",
+            path: wPath,
+            message: "Word start precedes prior word end."
+          });
+        }
+        prevWordEnd = word.end;
+      }
+      let prevUnitEnd = null;
+      for (let uIdx = 0; uIdx < (word.units || []).length; uIdx += 1) {
+        const unit = word.units[uIdx];
+        unitCount += 1;
+        const uPath = `${wPath}.units[${uIdx}]`;
+        validateSpan(unit.start, unit.end, uPath, issues, maxDur);
+        if (unit.start !== null && unit.end !== null) {
+          if (word.start !== null && unit.start < word.start - 1e-3) {
+            issues.push({
+              code: "unit_before_word_start",
+              path: uPath,
+              message: "Unit start precedes parent word start."
+            });
+          }
+          if (word.end !== null && unit.end > word.end + 1e-3) {
+            issues.push({
+              code: "unit_after_word_end",
+              path: uPath,
+              message: "Unit end exceeds parent word end."
+            });
+          }
+          if (prevUnitEnd !== null && unit.start < prevUnitEnd - 1e-3) {
+            issues.push({
+              code: "non_monotonic_unit",
+              path: uPath,
+              message: "Unit start precedes prior unit end."
+            });
+          }
+          prevUnitEnd = unit.end;
+        }
+      }
+    }
+  }
+  return {
+    valid: issues.length === 0,
+    segmentCount: (doc.segments || []).length,
+    wordCount,
+    unitCount,
+    alignedSegmentCount,
+    unalignedWordCount,
+    issues
+  };
+}
+function toCanonicalSongAlignment(doc, options) {
+  const alignmentStatusMap = {
+    unaligned: "unaligned",
+    phase1_placeholder: "unaligned",
+    partial_manual: "partial",
+    aligned: "completed",
+    validated: "validated"
+  };
+  const transcriptionStatus = doc.source === "manual_editor" ? "manual" : doc.source === "phase1_stub" && doc.alignmentStatus === "phase1_placeholder" ? "pending" : "completed";
+  let wordSeq = 0;
+  return {
+    song_id: doc.audioId || doc.documentId,
+    audio_duration: roundSec(doc.durationSeconds || 0),
+    language: doc.primaryLanguage || "auto",
+    transcription_status: transcriptionStatus,
+    alignment_status: alignmentStatusMap[doc.alignmentStatus] || "unaligned",
+    alignment_version: options?.alignmentVersion || "v1",
+    segments: (doc.segments || []).map((seg, sIdx) => ({
+      id: seg.segmentId || `line_${String(sIdx + 1).padStart(3, "0")}`,
+      text: seg.text,
+      start: seg.startSeconds === null ? null : roundSec(seg.startSeconds),
+      end: seg.endSeconds === null ? null : roundSec(seg.endSeconds),
+      words: (seg.words || []).map((word) => {
+        wordSeq += 1;
+        return {
+          id: word.wordId || `word_${String(wordSeq).padStart(3, "0")}`,
+          text: word.text,
+          start: word.startSeconds === null ? null : roundSec(word.startSeconds),
+          end: word.endSeconds === null ? null : roundSec(word.endSeconds),
+          confidence: word.confidence,
+          alignment_confidence: word.confidence,
+          units: word.units && word.units.length > 0 ? word.units.map((u) => ({
+            text: u.text,
+            start: u.startSeconds === null ? null : roundSec(u.startSeconds),
+            end: u.endSeconds === null ? null : roundSec(u.endSeconds)
+          })) : [
+            {
+              text: word.text,
+              start: word.startSeconds === null ? null : roundSec(word.startSeconds),
+              end: word.endSeconds === null ? null : roundSec(word.endSeconds)
+            }
+          ]
+        };
+      })
+    }))
+  };
+}
+function fromCanonicalSongAlignment(canonical, options) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const statusMap = {
+    unaligned: "unaligned",
+    partial: "partial_manual",
+    completed: "aligned",
+    validated: "validated",
+    failed: "unaligned"
+  };
+  return {
+    schemaVersion: "1.0.0",
+    documentId: options?.documentId || `lyr_${canonical.song_id}`,
+    audioId: options?.audioId || canonical.song_id,
+    jobId: null,
+    title: options?.title || canonical.song_id,
+    artist: options?.artist || "",
+    primaryLanguage: canonical.language || "auto",
+    detectedLanguages: canonical.language && canonical.language !== "auto" ? [canonical.language] : [],
+    durationSeconds: canonical.audio_duration || 0,
+    timelineOriginSeconds: 0,
+    preservesOriginalAudio: true,
+    alignmentStatus: statusMap[canonical.alignment_status] || "unaligned",
+    source: canonical.transcription_status === "manual" ? "manual_editor" : canonical.alignment_status === "completed" || canonical.alignment_status === "validated" ? "forced_alignment_adapter" : "singing_asr_adapter",
+    metadata: {
+      alignment_version: canonical.alignment_version,
+      transcription_status: canonical.transcription_status
+    },
+    segments: (canonical.segments || []).map((seg, sIdx) => ({
+      segmentId: seg.id || `line_${String(sIdx + 1).padStart(3, "0")}`,
+      index: sIdx,
+      text: seg.text,
+      startSeconds: seg.start,
+      endSeconds: seg.end,
+      language: canonical.language || "auto",
+      sectionType: "verse",
+      vocalType: "lead",
+      speaker: "Lead",
+      confidence: null,
+      alignmentState: seg.start !== null && seg.end !== null ? "aligned" : "unaligned",
+      isPlaceholder: false,
+      words: (seg.words || []).map((w, wIdx) => ({
+        wordId: w.id || `${seg.id || `line_${sIdx + 1}`}_w${String(wIdx + 1).padStart(3, "0")}`,
+        text: w.text,
+        startSeconds: w.start,
+        endSeconds: w.end,
+        confidence: w.alignment_confidence ?? w.confidence,
+        alignmentConfidence: w.alignment_confidence ?? w.confidence,
+        alignmentState: w.start !== null && w.end !== null ? "aligned" : "unaligned",
+        speaker: "Lead",
+        flags: [],
+        units: (w.units || []).map((u, uIdx) => ({
+          unitId: `${w.id || `w${wIdx + 1}`}_u${String(uIdx + 1).padStart(2, "0")}`,
+          text: u.text,
+          unitType: "character",
+          startSeconds: u.start,
+          endSeconds: u.end,
+          confidence: w.alignment_confidence ?? w.confidence,
+          alignmentState: u.start !== null && u.end !== null ? "aligned" : "unaligned"
+        }))
+      }))
+    })),
+    createdAt: now,
+    updatedAt: now
+  };
+}
+function validateAlignedLyricsDocument(doc) {
+  const issues = [];
+  if (!doc || typeof doc.songId !== "string" || !doc.songId.trim()) {
+    issues.push({
+      code: "invalid_song_id",
+      path: "songId",
+      message: "songId must be a non-empty string."
+    });
+  }
+  if (!Number.isFinite(doc?.duration) || doc.duration < 0) {
+    issues.push({
+      code: "invalid_duration",
+      path: "duration",
+      message: "duration must be a non-negative number in seconds."
+    });
+  }
+  if (!doc || typeof doc.language !== "string" || !doc.language.trim()) {
+    issues.push({
+      code: "invalid_language",
+      path: "language",
+      message: "language must be a non-empty string."
+    });
+  }
+  if (!Number.isInteger(doc?.version) || doc.version < 1) {
+    issues.push({
+      code: "invalid_version",
+      path: "version",
+      message: "version must be an integer >= 1."
+    });
+  }
+  const maxDur = doc?.duration > 0 ? doc.duration : null;
+  let wordCount = 0;
+  let unitCount = 0;
+  let alignedSegmentCount = 0;
+  let reviewRequiredCount = 0;
+  let prevSegEnd = null;
+  for (let sIdx = 0; sIdx < (doc?.segments || []).length; sIdx += 1) {
+    const seg = doc.segments[sIdx];
+    const segPath = `segments[${sIdx}]`;
+    if (!seg.id || !String(seg.id).trim()) {
+      issues.push({
+        code: "invalid_segment_id",
+        path: `${segPath}.id`,
+        message: "Segment id must be a non-empty string."
+      });
+    }
+    if (typeof seg.start !== "number" || typeof seg.end !== "number" || !Number.isFinite(seg.start) || !Number.isFinite(seg.end)) {
+      issues.push({
+        code: "incomplete_timestamp_pair",
+        path: segPath,
+        message: "Segment start and end must be finite numbers in seconds."
+      });
+      continue;
+    }
+    validateSpan(seg.start, seg.end, segPath, issues, maxDur);
+    alignedSegmentCount += 1;
+    if (prevSegEnd !== null && seg.start < prevSegEnd - 1e-3) {
+      issues.push({
+        code: "overlapping_or_non_monotonic_segment",
+        path: segPath,
+        message: `Segment start (${seg.start}s) precedes previous end (${prevSegEnd}s).`
+      });
+    }
+    prevSegEnd = seg.end;
+    let prevWordEnd = null;
+    for (let wIdx = 0; wIdx < (seg.words || []).length; wIdx += 1) {
+      const word = seg.words[wIdx];
+      wordCount += 1;
+      const wPath = `${segPath}.words[${wIdx}]`;
+      if (!word.id || !String(word.id).trim()) {
+        issues.push({
+          code: "invalid_word_id",
+          path: `${wPath}.id`,
+          message: "Word id must be a non-empty string."
+        });
+      }
+      if (word.reviewRequired) {
+        reviewRequiredCount += 1;
+      }
+      if (typeof word.start !== "number" || typeof word.end !== "number" || !Number.isFinite(word.start) || !Number.isFinite(word.end)) {
+        issues.push({
+          code: "incomplete_timestamp_pair",
+          path: wPath,
+          message: "Word start and end must be finite numbers in seconds."
+        });
+        continue;
+      }
+      validateSpan(word.start, word.end, wPath, issues, maxDur);
+      for (const [k, v] of [
+        ["confidence", word.confidence],
+        ["alignmentConfidence", word.alignmentConfidence]
+      ]) {
+        if (v !== void 0 && (!Number.isFinite(v) || v < 0 || v > 1)) {
+          issues.push({
+            code: "invalid_confidence_range",
+            path: `${wPath}.${k}`,
+            message: `${k} must be between 0.0 and 1.0.`
+          });
+        }
+      }
+      if (word.start < seg.start - 1e-3) {
+        issues.push({
+          code: "word_before_segment_start",
+          path: wPath,
+          message: "Word start precedes segment start."
+        });
+      }
+      if (word.end > seg.end + 1e-3) {
+        issues.push({
+          code: "word_after_segment_end",
+          path: wPath,
+          message: "Word end exceeds segment end."
+        });
+      }
+      if (prevWordEnd !== null && word.start < prevWordEnd - 1e-3) {
+        issues.push({
+          code: "overlapping_or_non_monotonic_word",
+          path: wPath,
+          message: "Word start precedes prior word end."
+        });
+      }
+      prevWordEnd = word.end;
+      let prevUnitEnd = null;
+      for (let uIdx = 0; uIdx < (word.units || []).length; uIdx += 1) {
+        const unit = word.units[uIdx];
+        unitCount += 1;
+        const uPath = `${wPath}.units[${uIdx}]`;
+        if (typeof unit.start !== "number" || typeof unit.end !== "number" || !Number.isFinite(unit.start) || !Number.isFinite(unit.end)) {
+          issues.push({
+            code: "incomplete_timestamp_pair",
+            path: uPath,
+            message: "Unit start and end must be finite numbers in seconds."
+          });
+          continue;
+        }
+        validateSpan(unit.start, unit.end, uPath, issues, maxDur);
+        if (unit.confidence !== void 0 && (!Number.isFinite(unit.confidence) || unit.confidence < 0 || unit.confidence > 1)) {
+          issues.push({
+            code: "invalid_confidence_range",
+            path: `${uPath}.confidence`,
+            message: "unit confidence must be between 0.0 and 1.0."
+          });
+        }
+        if (unit.start < word.start - 1e-3) {
+          issues.push({
+            code: "unit_before_word_start",
+            path: uPath,
+            message: "Unit start precedes parent word start."
+          });
+        }
+        if (unit.end > word.end + 1e-3) {
+          issues.push({
+            code: "unit_after_word_end",
+            path: uPath,
+            message: "Unit end exceeds parent word end."
+          });
+        }
+        if (prevUnitEnd !== null && unit.start < prevUnitEnd - 1e-3) {
+          issues.push({
+            code: "non_monotonic_unit",
+            path: uPath,
+            message: "Unit start precedes prior unit end."
+          });
+        }
+        prevUnitEnd = unit.end;
+      }
+    }
+  }
+  return {
+    valid: issues.length === 0,
+    segmentCount: (doc?.segments || []).length,
+    wordCount,
+    unitCount,
+    alignedSegmentCount,
+    unalignedWordCount: 0,
+    reviewRequiredCount,
+    issues
+  };
+}
+function toAlignedLyricsDocument(doc, options) {
+  const reviewThreshold = options?.reviewThreshold ?? 0.75;
+  const metaVersion = typeof doc.version === "number" ? doc.version : typeof doc.metadata?.version === "number" ? doc.metadata.version : 1;
+  let wordSeq = 0;
+  return {
+    songId: doc.audioId || doc.documentId,
+    duration: roundSec(doc.durationSeconds || 0),
+    language: doc.primaryLanguage || "auto",
+    version: Math.max(1, Math.round(options?.version ?? metaVersion)),
+    segments: (doc.segments || []).map((seg, sIdx) => ({
+      id: seg.segmentId || `seg_${String(sIdx + 1).padStart(3, "0")}`,
+      text: seg.text,
+      start: roundSec(seg.startSeconds ?? 0),
+      end: roundSec(seg.endSeconds ?? seg.startSeconds ?? 0),
+      words: (seg.words || []).map((w) => {
+        wordSeq += 1;
+        const conf = typeof w.confidence === "number" ? w.confidence : void 0;
+        const alignConf = typeof w.alignmentConfidence === "number" ? w.alignmentConfidence : conf;
+        const needsReview = typeof w.reviewRequired === "boolean" ? w.reviewRequired : typeof alignConf === "number" ? alignConf < reviewThreshold : void 0;
+        const outWord = {
+          id: w.wordId || `word_${String(wordSeq).padStart(3, "0")}`,
+          text: w.text,
+          start: roundSec(w.startSeconds ?? seg.startSeconds ?? 0),
+          end: roundSec(w.endSeconds ?? w.startSeconds ?? seg.startSeconds ?? 0)
+        };
+        if (conf !== void 0) outWord.confidence = conf;
+        if (alignConf !== void 0) outWord.alignmentConfidence = alignConf;
+        if (needsReview !== void 0) outWord.reviewRequired = needsReview;
+        if (w.units && w.units.length > 0) {
+          outWord.units = w.units.map((u, uIdx) => {
+            const outUnit = {
+              id: u.unitId || `${outWord.id}_u${String(uIdx + 1).padStart(2, "0")}`,
+              text: u.text,
+              start: roundSec(u.startSeconds ?? outWord.start),
+              end: roundSec(u.endSeconds ?? u.startSeconds ?? outWord.end)
+            };
+            if (typeof u.confidence === "number") {
+              outUnit.confidence = u.confidence;
+            }
+            return outUnit;
+          });
+        }
+        return outWord;
+      })
+    }))
+  };
+}
+function fromAlignedLyricsDocument(aligned, options) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const safeVersion = Math.max(1, Math.round(aligned.version || 1));
+  return {
+    schemaVersion: "1.0.0",
+    documentId: options?.documentId || `lyr_${aligned.songId}`,
+    audioId: options?.audioId || aligned.songId,
+    jobId: null,
+    title: options?.title || aligned.songId,
+    artist: options?.artist || "",
+    primaryLanguage: aligned.language || "auto",
+    detectedLanguages: aligned.language && aligned.language !== "auto" ? [aligned.language] : [],
+    durationSeconds: roundSec(aligned.duration || 0),
+    timelineOriginSeconds: 0,
+    preservesOriginalAudio: true,
+    alignmentStatus: aligned.segments.some(
+      (s) => s.words?.some((w) => w.reviewRequired)
+    ) ? "aligned" : "validated",
+    source: "forced_alignment_adapter",
+    version: safeVersion,
+    metadata: {
+      version: safeVersion,
+      aligned_contract: "camelCase_v1"
+    },
+    segments: (aligned.segments || []).map((seg, sIdx) => ({
+      segmentId: seg.id || `seg_${String(sIdx + 1).padStart(3, "0")}`,
+      index: sIdx,
+      text: seg.text,
+      startSeconds: roundSec(seg.start),
+      endSeconds: roundSec(seg.end),
+      language: aligned.language || "auto",
+      sectionType: "verse",
+      vocalType: "lead",
+      speaker: "Lead",
+      confidence: null,
+      alignmentState: "aligned",
+      isPlaceholder: false,
+      words: (seg.words || []).map((w, wIdx) => ({
+        wordId: w.id || `${seg.id || `seg_${sIdx + 1}`}_w${String(wIdx + 1).padStart(3, "0")}`,
+        text: w.text,
+        startSeconds: roundSec(w.start),
+        endSeconds: roundSec(w.end),
+        confidence: w.confidence ?? w.alignmentConfidence ?? null,
+        alignmentConfidence: w.alignmentConfidence ?? w.confidence ?? null,
+        alignmentState: "aligned",
+        reviewRequired: Boolean(w.reviewRequired),
+        speaker: "Lead",
+        flags: w.reviewRequired ? ["review_required"] : [],
+        units: (w.units || []).map((u, uIdx) => ({
+          unitId: u.id || `${w.id || `w${wIdx + 1}`}_u${String(uIdx + 1).padStart(2, "0")}`,
+          text: u.text,
+          unitType: "character",
+          startSeconds: roundSec(u.start),
+          endSeconds: roundSec(u.end),
+          confidence: u.confidence ?? w.confidence ?? null,
+          alignmentState: "aligned"
+        }))
+      }))
+    })),
+    createdAt: now,
+    updatedAt: now
+  };
+}
 
 // server/routes/syncEngineRoutes.ts
 var DATA_ROOT2 = path7.resolve(
@@ -2365,8 +3010,21 @@ var DATA_ROOT2 = path7.resolve(
 var AUDIO_DIR = path7.join(DATA_ROOT2, "audio");
 var JOBS_DIR = path7.join(DATA_ROOT2, "jobs");
 var LYRICS_DIR = path7.join(DATA_ROOT2, "lyrics");
-var ALLOWED_EXTS = /* @__PURE__ */ new Set([".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".webm"]);
+var ALLOWED_EXTS = /* @__PURE__ */ new Set([".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".webm"]);
 var MAX_UPLOAD_BYTES2 = Math.max(10, Number(process.env.MAX_UPLOAD_MB || 100)) * 1024 * 1024;
+var CONTENT_TYPES = {
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".ogg": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".webm": "audio/webm"
+};
+function getMediaType(ext) {
+  return CONTENT_TYPES[ext.toLowerCase()] || "application/octet-stream";
+}
 function ensureDirs() {
   fs6.mkdirSync(AUDIO_DIR, { recursive: true });
   fs6.mkdirSync(JOBS_DIR, { recursive: true });
@@ -2382,22 +3040,225 @@ function safeChild(dir, filename) {
 }
 function hasValidAudioMagic(head, ext) {
   if (head.length < 4) return false;
+  const extL = ext.toLowerCase();
   if (head.subarray(0, 4).equals(Buffer.from("RIFF")) && head.length >= 12 && head.subarray(8, 12).equals(Buffer.from("WAVE"))) {
-    return true;
+    return extL === ".wav";
   }
   if (head.subarray(0, 3).equals(Buffer.from("ID3")) || head[0] === 255 && (head[1] & 224) === 224) {
-    return true;
+    return extL === ".mp3" || extL === ".aac";
   }
-  if (head.subarray(0, 4).equals(Buffer.from("fLaC")) || head.subarray(0, 4).equals(Buffer.from("OggS"))) {
-    return true;
+  if (head.subarray(0, 4).equals(Buffer.from("fLaC"))) {
+    return extL === ".flac";
+  }
+  if (head.subarray(0, 4).equals(Buffer.from("OggS"))) {
+    return extL === ".ogg" || extL === ".opus";
   }
   if (head.length >= 8 && head.subarray(4, 8).equals(Buffer.from("ftyp"))) {
-    return true;
+    return extL === ".m4a" || extL === ".aac";
   }
-  if (head[0] === 26 && head[1] === 69 && head[2] === 223 && head[3] === 163 && ext === ".webm") {
+  if (head[0] === 26 && head[1] === 69 && head[2] === 223 && head[3] === 163 && extL === ".webm") {
     return true;
   }
   return false;
+}
+function extractWavMetadata(buf) {
+  const fallback = {
+    durationSeconds: 0,
+    sampleRateHz: 0,
+    channels: 0,
+    bitDepth: 0,
+    codecContainer: "wav",
+    waveformPeaks: []
+  };
+  if (buf.length < 44 || !buf.subarray(0, 4).equals(Buffer.from("RIFF")) || !buf.subarray(8, 12).equals(Buffer.from("WAVE"))) {
+    return fallback;
+  }
+  let channels = 0;
+  let sampleRateHz = 0;
+  let bitDepth = 0;
+  let audioFormat = 1;
+  let dataStart = -1;
+  let dataSize = 0;
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const chunkId = buf.subarray(offset, offset + 4).toString("ascii");
+    const chunkSize = buf.readUInt32LE(offset + 4);
+    const bodyStart = offset + 8;
+    const bodyEnd = Math.min(buf.length, bodyStart + chunkSize);
+    if (chunkId === "fmt " && bodyStart + 16 <= buf.length) {
+      audioFormat = buf.readUInt16LE(bodyStart);
+      channels = buf.readUInt16LE(bodyStart + 2);
+      sampleRateHz = buf.readUInt32LE(bodyStart + 4);
+      bitDepth = buf.readUInt16LE(bodyStart + 14);
+    } else if (chunkId === "data") {
+      dataStart = bodyStart;
+      dataSize = Math.max(0, bodyEnd - bodyStart);
+      break;
+    }
+    offset = bodyStart + chunkSize + chunkSize % 2;
+  }
+  const sampleWidth = bitDepth > 0 ? Math.floor(bitDepth / 8) : 0;
+  const frameBytes = channels * sampleWidth;
+  if (frameBytes <= 0 || sampleRateHz <= 0 || dataStart < 0 || dataSize <= 0) {
+    return {
+      ...fallback,
+      sampleRateHz,
+      channels,
+      bitDepth
+    };
+  }
+  const totalFrames = Math.floor(dataSize / frameBytes);
+  const durationSeconds = Math.round(totalFrames / sampleRateHz * 1e3) / 1e3;
+  const waveformPeaks = [];
+  if (audioFormat === 1 && (sampleWidth === 1 || sampleWidth === 2 || sampleWidth === 4) && totalFrames > 0) {
+    const numBins = Math.min(96, totalFrames);
+    const stride = Math.max(1, Math.floor(totalFrames / 2048));
+    for (let b = 0; b < numBins; b += 1) {
+      const startF = Math.floor(b * totalFrames / numBins);
+      const endF = Math.max(startF + 1, Math.floor((b + 1) * totalFrames / numBins));
+      let binMax = 0;
+      for (let f = startF; f < endF; f += stride) {
+        for (let c = 0; c < channels; c += 1) {
+          const byteOff = dataStart + f * frameBytes + c * sampleWidth;
+          if (byteOff + sampleWidth > buf.length) break;
+          let amp = 0;
+          if (sampleWidth === 1) {
+            amp = Math.abs((buf.readUInt8(byteOff) - 128) / 128);
+          } else if (sampleWidth === 2) {
+            amp = Math.abs(buf.readInt16LE(byteOff) / 32768);
+          } else {
+            amp = Math.abs(buf.readInt32LE(byteOff) / 2147483648);
+          }
+          if (amp > binMax) binMax = amp;
+        }
+      }
+      waveformPeaks.push(Math.round(Math.min(1, binMax) * 1e4) / 1e4);
+    }
+  }
+  return {
+    durationSeconds,
+    sampleRateHz,
+    channels,
+    bitDepth,
+    codecContainer: "wav",
+    waveformPeaks
+  };
+}
+function extractFlacMetadata(buf) {
+  const fallback = {
+    durationSeconds: 0,
+    sampleRateHz: 0,
+    channels: 0,
+    bitDepth: 0,
+    codecContainer: "flac",
+    waveformPeaks: []
+  };
+  if (buf.length < 42 || !buf.subarray(0, 4).equals(Buffer.from("fLaC"))) return fallback;
+  if ((buf[4] & 127) !== 0) return fallback;
+  const packed = buf.readBigUInt64BE(18);
+  const sampleRateHz = Number(packed >> 44n & 0xfffffn);
+  const channels = Number(packed >> 41n & 0x7n) + 1;
+  const bitDepth = Number(packed >> 36n & 0x1fn) + 1;
+  const totalSamples = Number(packed & 0xfffffffffn);
+  const durationSeconds = sampleRateHz > 0 ? Math.round(totalSamples / sampleRateHz * 1e3) / 1e3 : 0;
+  return {
+    durationSeconds: Math.max(0, durationSeconds),
+    sampleRateHz,
+    channels,
+    bitDepth,
+    codecContainer: "flac",
+    waveformPeaks: []
+  };
+}
+function extractOggMetadata(buf, extL) {
+  const opusIdx = buf.indexOf(Buffer.from("OpusHead"));
+  if (opusIdx !== -1 && opusIdx + 16 <= buf.length) {
+    return {
+      durationSeconds: 0,
+      sampleRateHz: buf.readUInt32LE(opusIdx + 12) || 48e3,
+      channels: buf[opusIdx + 9] || 0,
+      bitDepth: 0,
+      codecContainer: "opus",
+      waveformPeaks: []
+    };
+  }
+  const vorbisIdx = buf.indexOf(Buffer.from("vorbis"));
+  if (vorbisIdx !== -1 && vorbisIdx + 16 <= buf.length) {
+    return {
+      durationSeconds: 0,
+      sampleRateHz: buf.readUInt32LE(vorbisIdx + 12) || 0,
+      channels: buf[vorbisIdx + 11] || 0,
+      bitDepth: 0,
+      codecContainer: "ogg",
+      waveformPeaks: []
+    };
+  }
+  return {
+    durationSeconds: 0,
+    sampleRateHz: 0,
+    channels: 0,
+    bitDepth: 0,
+    codecContainer: extL.replace(/^\./, "") || "ogg",
+    waveformPeaks: []
+  };
+}
+var MP3_SAMPLE_RATES = {
+  3: { 0: 44100, 1: 48e3, 2: 32e3 },
+  2: { 0: 22050, 1: 24e3, 2: 16e3 },
+  0: { 0: 11025, 1: 12e3, 2: 8e3 }
+};
+function extractMp3Metadata(buf) {
+  let offset = 0;
+  if (buf.length >= 10 && buf.subarray(0, 3).equals(Buffer.from("ID3"))) {
+    const tagSize = (buf[6] & 127) << 21 | (buf[7] & 127) << 14 | (buf[8] & 127) << 7 | buf[9] & 127;
+    offset = Math.min(buf.length, 10 + tagSize);
+  }
+  const scanLimit = Math.min(buf.length - 4, offset + 4096);
+  for (let pos = offset; pos < scanLimit; pos += 1) {
+    const b0 = buf[pos];
+    const b1 = buf[pos + 1];
+    const b2 = buf[pos + 2];
+    const b3 = buf[pos + 3];
+    if (b0 === 255 && (b1 & 224) === 224) {
+      const versionId = b1 >> 3 & 3;
+      const srIdx = b2 >> 2 & 3;
+      const channelMode = b3 >> 6 & 3;
+      const sr = MP3_SAMPLE_RATES[versionId]?.[srIdx] || 0;
+      if (sr > 0) {
+        return {
+          durationSeconds: 0,
+          sampleRateHz: sr,
+          channels: channelMode === 3 ? 1 : 2,
+          bitDepth: 0,
+          codecContainer: "mp3",
+          waveformPeaks: []
+        };
+      }
+    }
+  }
+  return {
+    durationSeconds: 0,
+    sampleRateHz: 0,
+    channels: 0,
+    bitDepth: 0,
+    codecContainer: "mp3",
+    waveformPeaks: []
+  };
+}
+function extractAudioMetadata(buf, ext) {
+  const extL = ext.toLowerCase();
+  if (extL === ".wav") return extractWavMetadata(buf);
+  if (extL === ".flac") return extractFlacMetadata(buf);
+  if (extL === ".ogg" || extL === ".opus") return extractOggMetadata(buf, extL);
+  if (extL === ".mp3") return extractMp3Metadata(buf);
+  return {
+    durationSeconds: 0,
+    sampleRateHz: 0,
+    channels: 0,
+    bitDepth: 0,
+    codecContainer: extL.replace(/^\./, "") || "unknown",
+    waveformPeaks: []
+  };
 }
 function parseMultipartSingleFile(body, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
@@ -2471,7 +3332,22 @@ function buildPhase1AdaptersReport() {
       phaseTarget: "Phase 1 + Phase 2"
     },
     secretsProtected: true,
-    geminiServerConfigured: geminiConfigured
+    geminiServerConfigured: geminiConfigured,
+    asrRouting: {
+      interfaceClass: "SingingASRAdapter.transcribe(audio_path, language)",
+      primaryModel: "GeminiASRAdapter",
+      fallbackModels: [
+        "WhisperSingingAdapter",
+        "LocalSingingASRAdapter",
+        "CustomModelAdapter"
+      ],
+      stages: [
+        "1. Primary recognition (lyrics + language detection)",
+        "2. Quality check (completeness, repetition, gaps, confidence)",
+        "3. Conditional secondary model fallback on low confidence",
+        "4. Confirmed lyrics -> independent forced alignment input"
+      ]
+    }
   };
 }
 function tokenizeUnalignedSegment(segmentId, text, speaker) {
@@ -2666,6 +3542,34 @@ function createSyncEngineV1Router() {
     }
     res.type("application/json").send(fs6.readFileSync(schemaPath, "utf8"));
   });
+  router.get("/schemas/segment-mapping", (_req, res) => {
+    const schemaPath = path7.resolve(process.cwd(), "schemas", "segment_mapping.schema.json");
+    if (!fs6.existsSync(schemaPath)) {
+      return res.status(404).json({ success: false, error: "schema_not_found" });
+    }
+    res.type("application/json").send(fs6.readFileSync(schemaPath, "utf8"));
+  });
+  router.get("/schemas/song-alignment", (_req, res) => {
+    const schemaPath = path7.resolve(process.cwd(), "schemas", "song_alignment.schema.json");
+    if (!fs6.existsSync(schemaPath)) {
+      return res.status(404).json({ success: false, error: "schema_not_found" });
+    }
+    res.type("application/json").send(fs6.readFileSync(schemaPath, "utf8"));
+  });
+  router.get("/schemas/processing-job", (_req, res) => {
+    const schemaPath = path7.resolve(process.cwd(), "schemas", "processing_job.schema.json");
+    if (!fs6.existsSync(schemaPath)) {
+      return res.status(404).json({ success: false, error: "schema_not_found" });
+    }
+    res.type("application/json").send(fs6.readFileSync(schemaPath, "utf8"));
+  });
+  router.get("/schemas/aligned-lyrics", (_req, res) => {
+    const schemaPath = path7.resolve(process.cwd(), "schemas", "aligned_lyrics.schema.json");
+    if (!fs6.existsSync(schemaPath)) {
+      return res.status(404).json({ success: false, error: "schema_not_found" });
+    }
+    res.type("application/json").send(fs6.readFileSync(schemaPath, "utf8"));
+  });
   router.post(
     "/audio/upload",
     express2.raw({ type: "*/*", limit: "105mb" }),
@@ -2703,15 +3607,20 @@ function createSyncEngineV1Router() {
         const audioId = `aud_${crypto3.randomBytes(8).toString("hex")}`;
         const storagePath = safeChild(AUDIO_DIR, `${audioId}${ext}`);
         fs6.writeFileSync(storagePath, fileBuf);
+        const extracted = extractAudioMetadata(fileBuf, ext);
+        const resolvedMime = mimeType && mimeType !== "application/octet-stream" ? mimeType : getMediaType(ext);
         const asset = {
           audioId,
           filename: safeName,
-          mimeType,
+          mimeType: resolvedMime,
           byteSize: fileBuf.length,
           sha256: crypto3.createHash("sha256").update(fileBuf).digest("hex"),
-          durationSeconds: 0,
-          sampleRateHz: 0,
-          channels: 0,
+          durationSeconds: extracted.durationSeconds,
+          sampleRateHz: extracted.sampleRateHz,
+          channels: extracted.channels,
+          bitDepth: extracted.bitDepth,
+          codecContainer: extracted.codecContainer,
+          waveformPeaks: extracted.waveformPeaks,
           storagePath,
           audioUrl: `/api/v1/audio/${audioId}/stream`,
           createdAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -2727,6 +3636,17 @@ function createSyncEngineV1Router() {
       }
     }
   );
+  router.get("/audio", (_req, res) => {
+    ensureDirs();
+    const files = fs6.readdirSync(AUDIO_DIR).filter((f) => f.endsWith(".json")).map((f) => path7.join(AUDIO_DIR, f)).sort((a, b) => fs6.statSync(b).mtimeMs - fs6.statSync(a).mtimeMs).slice(0, 25);
+    const items = files.map((f) => {
+      const { storagePath: _hidden, ...publicAsset } = JSON.parse(
+        fs6.readFileSync(f, "utf8")
+      );
+      return publicAsset;
+    });
+    return res.json({ success: true, items });
+  });
   router.get("/audio/:audioId", (req, res) => {
     try {
       const metaPath = safeChild(AUDIO_DIR, `${req.params.audioId}.json`);
@@ -2737,6 +3657,23 @@ function createSyncEngineV1Router() {
         fs6.readFileSync(metaPath, "utf8")
       );
       return res.json({ success: true, audio: publicAsset });
+    } catch {
+      return res.status(404).json({ success: false, detail: "audio_not_found" });
+    }
+  });
+  router.delete("/audio/:audioId", (req, res) => {
+    try {
+      const metaPath = safeChild(AUDIO_DIR, `${req.params.audioId}.json`);
+      if (!fs6.existsSync(metaPath)) {
+        return res.status(404).json({ success: false, detail: "audio_not_found" });
+      }
+      const meta = JSON.parse(fs6.readFileSync(metaPath, "utf8"));
+      const audioPath = path7.resolve(String(meta.storagePath || ""));
+      if (audioPath.startsWith(path7.resolve(AUDIO_DIR) + path7.sep) && fs6.existsSync(audioPath)) {
+        fs6.unlinkSync(audioPath);
+      }
+      fs6.unlinkSync(metaPath);
+      return res.json({ success: true, deleted: req.params.audioId });
     } catch {
       return res.status(404).json({ success: false, detail: "audio_not_found" });
     }
@@ -2754,8 +3691,12 @@ function createSyncEngineV1Router() {
       }
       const stat = fs6.statSync(audioPath);
       const total = stat.size;
+      const ext = path7.extname(audioPath).toLowerCase();
       res.setHeader("Accept-Ranges", "bytes");
-      res.setHeader("Content-Type", meta.mimeType || "audio/mpeg");
+      res.setHeader(
+        "Content-Type",
+        meta.mimeType && meta.mimeType !== "application/octet-stream" ? meta.mimeType : getMediaType(ext)
+      );
       const range = req.headers.range;
       if (range && range.startsWith("bytes=")) {
         const parts = range.replace(/bytes=/, "").split("-");
@@ -2792,9 +3733,13 @@ function createSyncEngineV1Router() {
       const job = {
         jobId: `job_${crypto3.randomBytes(7).toString("hex")}`,
         audioId,
+        songId: audioId,
         documentId: `lyr_${crypto3.randomBytes(7).toString("hex")}`,
         state: "queued",
+        status: "queued",
         progressPercent: 0,
+        progress: 0,
+        currentStep: DEFAULT_JOB_STEP_MESSAGES.queued,
         languageHint: String(languageHint || "auto").slice(0, 32),
         enableVocalSeparation: enableVocalSeparation !== false,
         phaseMode: "phase_1_architecture_foundation",
@@ -2818,10 +3763,11 @@ function createSyncEngineV1Router() {
       return res.status(500).json({ success: false, detail: err?.message || "job_create_failed" });
     }
   });
-  router.get("/jobs", (_req, res) => {
+  router.get("/jobs", (req, res) => {
     ensureDirs();
     const files = fs6.readdirSync(JOBS_DIR).filter((f) => f.endsWith(".json")).map((f) => path7.join(JOBS_DIR, f)).sort((a, b) => fs6.statSync(b).mtimeMs - fs6.statSync(a).mtimeMs).slice(0, 25);
-    const jobs = files.map((f) => JSON.parse(fs6.readFileSync(f, "utf8")));
+    const rawJobs = files.map((f) => JSON.parse(fs6.readFileSync(f, "utf8")));
+    const jobs = req.query.format === "canonical" ? rawJobs.map((j) => toCanonicalProcessingJob(j)) : rawJobs;
     res.json({ success: true, jobs });
   });
   router.get("/jobs/:jobId", (req, res) => {
@@ -2830,7 +3776,23 @@ function createSyncEngineV1Router() {
       if (!fs6.existsSync(p)) {
         return res.status(404).json({ success: false, detail: "job_not_found" });
       }
-      return res.json({ success: true, job: JSON.parse(fs6.readFileSync(p, "utf8")) });
+      const raw = JSON.parse(fs6.readFileSync(p, "utf8"));
+      if (req.query.format === "canonical") {
+        return res.json(toCanonicalProcessingJob(raw));
+      }
+      return res.json({ success: true, job: raw });
+    } catch {
+      return res.status(404).json({ success: false, detail: "job_not_found" });
+    }
+  });
+  router.get("/jobs/:jobId/canonical", (req, res) => {
+    try {
+      const p = safeChild(JOBS_DIR, `${req.params.jobId}.json`);
+      if (!fs6.existsSync(p)) {
+        return res.status(404).json({ success: false, detail: "job_not_found" });
+      }
+      const raw = JSON.parse(fs6.readFileSync(p, "utf8"));
+      return res.json(toCanonicalProcessingJob(raw));
     } catch {
       return res.status(404).json({ success: false, detail: "job_not_found" });
     }
@@ -2863,6 +3825,10 @@ function createSyncEngineV1Router() {
       if (!Array.isArray(body.segments)) {
         return res.status(422).json({ success: false, detail: "segments must be an array" });
       }
+      const nextVersion = Math.max(
+        1,
+        Number(existing.version ?? existing.metadata?.version ?? 1) + 1
+      );
       const updated = {
         ...existing,
         title: typeof body.title === "string" ? body.title.slice(0, 240) : existing.title,
@@ -2870,6 +3836,11 @@ function createSyncEngineV1Router() {
         primaryLanguage: typeof body.primaryLanguage === "string" ? body.primaryLanguage.slice(0, 32) : existing.primaryLanguage,
         alignmentStatus: typeof body.alignmentStatus === "string" ? body.alignmentStatus : "partial_manual",
         source: "manual_editor",
+        version: nextVersion,
+        metadata: {
+          ...existing.metadata || {},
+          version: nextVersion
+        },
         segments: body.segments,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
@@ -2887,12 +3858,877 @@ function createSyncEngineV1Router() {
       return res.status(500).json({ success: false, detail: err?.message || "lyrics_update_failed" });
     }
   });
+  router.post("/jobs/remap-segment", (req, res) => {
+    try {
+      const body = req.body || {};
+      const mapping = body.mapping;
+      if (!mapping) {
+        return res.status(400).json({ success: false, detail: "missing_segment_mapping" });
+      }
+      const duration = typeof body.audioDuration === "number" ? Number(body.audioDuration) : void 0;
+      const issues = validateAnalysisSegmentMapping(mapping, duration);
+      if (issues.length > 0) {
+        return res.status(422).json({
+          success: false,
+          detail: `${issues[0].path}: ${issues[0].message}`,
+          issues
+        });
+      }
+      if (body.segment) {
+        const remapped = remapSegmentAlignmentToOriginal(
+          body.segment,
+          mapping
+        );
+        return res.json({ success: true, mapping, segment: remapped });
+      }
+      if (Array.isArray(body.segments)) {
+        const remappedSegments = body.segments.map(
+          (seg) => remapSegmentAlignmentToOriginal(seg, mapping)
+        );
+        return res.json({ success: true, mapping, segments: remappedSegments });
+      }
+      if (typeof body.analysisTimestamp === "number") {
+        const originalTimestamp = remapAnalysisTimestampToOriginal(
+          body.analysisTimestamp,
+          mapping
+        );
+        return res.json({ success: true, mapping, original_timestamp: originalTimestamp });
+      }
+      return res.json({
+        success: true,
+        mapping,
+        offset_seconds: +(mapping.original_start - mapping.analysis_start).toFixed(3)
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, detail: err?.message || "remap_failed" });
+    }
+  });
+  router.get("/lyrics/:documentId/canonical", (req, res) => {
+    try {
+      const p = safeChild(LYRICS_DIR, `${req.params.documentId}.json`);
+      if (!fs6.existsSync(p)) {
+        return res.status(404).json({ success: false, detail: "lyrics_document_not_found" });
+      }
+      const doc = JSON.parse(fs6.readFileSync(p, "utf8"));
+      return res.json(toCanonicalSongAlignment(doc));
+    } catch {
+      return res.status(404).json({ success: false, detail: "lyrics_document_not_found" });
+    }
+  });
+  router.put("/lyrics/:documentId/canonical", (req, res) => {
+    try {
+      const p = safeChild(LYRICS_DIR, `${req.params.documentId}.json`);
+      if (!fs6.existsSync(p)) {
+        return res.status(404).json({ success: false, detail: "lyrics_document_not_found" });
+      }
+      const existing = JSON.parse(fs6.readFileSync(p, "utf8"));
+      const canonical = req.body;
+      const check = validateCanonicalSongAlignment(canonical);
+      if (!check.valid) {
+        return res.status(422).json({
+          success: false,
+          detail: `${check.issues[0].path}: ${check.issues[0].message}`,
+          issues: check.issues
+        });
+      }
+      const converted = fromCanonicalSongAlignment(canonical, {
+        documentId: existing.documentId,
+        audioId: existing.audioId,
+        title: existing.title,
+        artist: existing.artist
+      });
+      converted.createdAt = existing.createdAt;
+      converted.jobId = existing.jobId;
+      fs6.writeFileSync(p, JSON.stringify(converted, null, 2));
+      return res.json({
+        success: true,
+        document: converted,
+        canonical: toCanonicalSongAlignment(converted)
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, detail: err?.message || "canonical_update_failed" });
+    }
+  });
+  router.post("/lyrics/import-aligned", (req, res) => {
+    try {
+      ensureDirs();
+      const aligned = req.body;
+      const check = validateAlignedLyricsDocument(aligned);
+      if (!check.valid) {
+        return res.status(422).json({
+          success: false,
+          detail: `${check.issues[0].path}: ${check.issues[0].message}`,
+          issues: check.issues
+        });
+      }
+      const safeSongId = String(aligned.songId).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+      const docId = `lyr_${safeSongId || crypto3.randomBytes(6).toString("hex")}`;
+      const converted = fromAlignedLyricsDocument(aligned, {
+        documentId: docId,
+        audioId: aligned.songId
+      });
+      fs6.writeFileSync(safeChild(LYRICS_DIR, `${converted.documentId}.json`), JSON.stringify(converted, null, 2));
+      return res.status(201).json({
+        success: true,
+        document: converted,
+        aligned: toAlignedLyricsDocument(converted)
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, detail: err?.message || "aligned_import_failed" });
+    }
+  });
+  router.get("/lyrics/:documentId/aligned", (req, res) => {
+    try {
+      const p = safeChild(LYRICS_DIR, `${req.params.documentId}.json`);
+      if (!fs6.existsSync(p)) {
+        return res.status(404).json({ success: false, detail: "lyrics_document_not_found" });
+      }
+      const doc = JSON.parse(fs6.readFileSync(p, "utf8"));
+      return res.json(toAlignedLyricsDocument(doc));
+    } catch {
+      return res.status(404).json({ success: false, detail: "lyrics_document_not_found" });
+    }
+  });
+  router.put("/lyrics/:documentId/aligned", (req, res) => {
+    try {
+      const p = safeChild(LYRICS_DIR, `${req.params.documentId}.json`);
+      if (!fs6.existsSync(p)) {
+        return res.status(404).json({ success: false, detail: "lyrics_document_not_found" });
+      }
+      const existing = JSON.parse(fs6.readFileSync(p, "utf8"));
+      const aligned = req.body;
+      const check = validateAlignedLyricsDocument(aligned);
+      if (!check.valid) {
+        return res.status(422).json({
+          success: false,
+          detail: `${check.issues[0].path}: ${check.issues[0].message}`,
+          issues: check.issues
+        });
+      }
+      const existingVer = Number(existing.version ?? existing.metadata?.version ?? 1);
+      const nextVer = Math.max(existingVer + 1, aligned.version || 1);
+      const converted = fromAlignedLyricsDocument(
+        { ...aligned, version: nextVer },
+        {
+          documentId: existing.documentId,
+          audioId: existing.audioId,
+          title: existing.title,
+          artist: existing.artist
+        }
+      );
+      converted.createdAt = existing.createdAt;
+      converted.jobId = existing.jobId;
+      fs6.writeFileSync(p, JSON.stringify(converted, null, 2));
+      return res.json({
+        success: true,
+        document: converted,
+        aligned: toAlignedLyricsDocument(converted)
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, detail: err?.message || "aligned_update_failed" });
+    }
+  });
+  router.get("/projects", (_req, res) => {
+    ensureDirs();
+    const files = fs6.readdirSync(LYRICS_DIR).filter((f) => f.endsWith(".json")).map((f) => path7.join(LYRICS_DIR, f)).sort((a, b) => fs6.statSync(b).mtimeMs - fs6.statSync(a).mtimeMs).slice(0, 25);
+    const projects = files.map((f) => {
+      const doc = JSON.parse(fs6.readFileSync(f, "utf8"));
+      return {
+        documentId: doc.documentId,
+        song_id: doc.audioId || doc.documentId,
+        songId: doc.audioId || doc.documentId,
+        title: doc.title,
+        artist: doc.artist,
+        language: doc.primaryLanguage,
+        durationSeconds: doc.durationSeconds,
+        alignmentStatus: doc.alignmentStatus,
+        version: Number(doc.version ?? doc.metadata?.version ?? 1),
+        updatedAt: doc.updatedAt
+      };
+    });
+    return res.json({ success: true, projects });
+  });
+  router.get("/projects/:documentId", (req, res) => {
+    try {
+      const p = safeChild(LYRICS_DIR, `${req.params.documentId}.json`);
+      if (!fs6.existsSync(p)) {
+        return res.status(404).json({ success: false, detail: "project_not_found" });
+      }
+      const doc = JSON.parse(fs6.readFileSync(p, "utf8"));
+      return res.json({
+        success: true,
+        document: doc,
+        song_alignment: toCanonicalSongAlignment(doc),
+        aligned_lyrics: toAlignedLyricsDocument(doc)
+      });
+    } catch {
+      return res.status(404).json({ success: false, detail: "project_not_found" });
+    }
+  });
+  return router;
+}
+
+// server/routes/skillsRoutes.ts
+import { Router } from "express";
+
+// server/services/skillsManager.ts
+import fs7 from "node:fs";
+import path8 from "node:path";
+import crypto4 from "node:crypto";
+var DEFAULT_WORKSPACE_ROOT = process.cwd();
+var VALID_SKILL_ID_RE = /^[a-z0-9-]+$/;
+function getDefaultRegistryPath(workspaceRoot = DEFAULT_WORKSPACE_ROOT) {
+  return path8.resolve(workspaceRoot, "skills", "index.json");
+}
+function getDefaultAssetsRoot(workspaceRoot = DEFAULT_WORKSPACE_ROOT) {
+  return path8.resolve(workspaceRoot, "public", "assets", "aistudio");
+}
+function normalizeText(input) {
+  return String(input || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9+.#/\s-]/g, " ").replace(/\s+/g, " ").trim();
+}
+function tokenize(input) {
+  const norm = normalizeText(input);
+  if (!norm) return [];
+  const rawTokens = norm.split(/[\s/]+/).filter(Boolean);
+  const stopWords = /* @__PURE__ */ new Set([
+    "le",
+    "la",
+    "les",
+    "un",
+    "une",
+    "des",
+    "du",
+    "de",
+    "et",
+    "ou",
+    "a",
+    "au",
+    "aux",
+    "pour",
+    "par",
+    "sur",
+    "dans",
+    "avec",
+    "sans",
+    "en",
+    "est",
+    "sont",
+    "qui",
+    "que",
+    "ce",
+    "cette",
+    "mon",
+    "ma",
+    "mes",
+    "ton",
+    "son",
+    "the",
+    "and",
+    "for",
+    "with",
+    "into",
+    "from",
+    "to",
+    "of",
+    "in",
+    "on",
+    "is",
+    "are",
+    "je",
+    "tu",
+    "il",
+    "nous",
+    "vous",
+    "merci",
+    "faire",
+    "creer",
+    "ameliorer",
+    "ajouter",
+    "systeme",
+    "projet"
+  ]);
+  const set = /* @__PURE__ */ new Set();
+  for (const tok of rawTokens) {
+    if (tok.length >= 2 && !stopWords.has(tok)) {
+      set.add(tok);
+    }
+  }
+  return Array.from(set);
+}
+function assertValidSkillId(skillId) {
+  if (typeof skillId !== "string" || !VALID_SKILL_ID_RE.test(skillId.trim())) {
+    throw new Error("Identifiant de skill invalide.");
+  }
+  return skillId.trim();
+}
+function resolveConfinedAssetPath(relativeAssetPath, workspaceRoot = DEFAULT_WORKSPACE_ROOT, assetsRootOverride) {
+  if (typeof relativeAssetPath !== "string" || !relativeAssetPath.trim()) {
+    return null;
+  }
+  const assetsRoot = path8.resolve(assetsRootOverride || getDefaultAssetsRoot(workspaceRoot));
+  const resolved = path8.resolve(workspaceRoot, relativeAssetPath);
+  if (resolved !== assetsRoot && !resolved.startsWith(assetsRoot + path8.sep)) {
+    return null;
+  }
+  return resolved;
+}
+function parseSkillMarkdown(rawContent) {
+  const trimmed = rawContent.replace(/^\uFEFF/, "");
+  const fmMatch = trimmed.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!fmMatch) {
+    return {
+      frontmatter: {},
+      instructions: trimmed.trim()
+    };
+  }
+  const fmBlock = fmMatch[1];
+  const body = fmMatch[2].trim();
+  const frontmatter = {};
+  for (const line of fmBlock.split(/\r?\n/)) {
+    const idx = line.indexOf(":");
+    if (idx === -1) continue;
+    const key = line.slice(0, idx).trim();
+    const val = line.slice(idx + 1).trim();
+    if (key === "name") frontmatter.name = val;
+    if (key === "description") frontmatter.description = val;
+  }
+  return { frontmatter, instructions: body };
+}
+function loadSkillsRegistry(registryPath = getDefaultRegistryPath()) {
+  const resolved = path8.resolve(registryPath);
+  if (!fs7.existsSync(resolved)) {
+    throw new Error(`Registre introuvable : ${resolved}`);
+  }
+  const raw = fs7.readFileSync(resolved, "utf8");
+  const parsed = JSON.parse(raw);
+  if (!parsed || !Array.isArray(parsed.skills) || !Array.isArray(parsed.categories)) {
+    throw new Error("Structure du registre skills/index.json invalide.");
+  }
+  return parsed;
+}
+function saveSkillsRegistry(registry, registryPath = getDefaultRegistryPath()) {
+  const resolved = path8.resolve(registryPath);
+  const dir = path8.dirname(resolved);
+  fs7.mkdirSync(dir, { recursive: true });
+  const tempPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
+  fs7.writeFileSync(tempPath, JSON.stringify(registry, null, 2) + "\n", "utf8");
+  fs7.renameSync(tempPath, resolved);
+}
+function setSkillEnabled(skillId, enabled, registryPath = getDefaultRegistryPath()) {
+  if (typeof enabled !== "boolean") {
+    throw new Error("Le statut enabled doit \xEAtre un bool\xE9en.");
+  }
+  const cleanId = assertValidSkillId(skillId);
+  const registry = loadSkillsRegistry(registryPath);
+  const idx = registry.skills.findIndex((s) => s.id === cleanId);
+  if (idx === -1) {
+    throw new Error(`Comp\xE9tence introuvable : ${cleanId}`);
+  }
+  registry.skills[idx] = {
+    ...registry.skills[idx],
+    enabled
+  };
+  saveSkillsRegistry(registry, registryPath);
+  const enabledCount = registry.skills.filter((s) => s.enabled).length;
+  return {
+    skill: registry.skills[idx],
+    enabledCount,
+    disabledCount: registry.skills.length - enabledCount,
+    totalCount: registry.skills.length
+  };
+}
+function scoreSkillAgainstTask(skill, normalizedTask, taskTokens) {
+  if (!normalizedTask || taskTokens.length === 0) {
+    return { score: 0, matchedTerms: [] };
+  }
+  let score = 0;
+  const matched = /* @__PURE__ */ new Set();
+  const normId = normalizeText(skill.id.replace(/-/g, " "));
+  const normTitle = normalizeText(skill.title);
+  const normDesc = normalizeText(skill.description);
+  const normTriggers = skill.triggers.map((t) => normalizeText(t)).join(" ");
+  const normCategory = normalizeText(skill.category);
+  if (normalizedTask.includes(normalizeText(skill.id)) || normalizedTask.includes(normId)) {
+    score += 18;
+    matched.add(skill.id);
+  }
+  if (normTitle.length >= 4 && normalizedTask.includes(normTitle)) {
+    score += 14;
+    matched.add(skill.title);
+  }
+  for (const kw of skill.keywords) {
+    const normKw = normalizeText(kw);
+    if (!normKw) continue;
+    if (normKw.includes(" ")) {
+      if (normalizedTask.includes(normKw)) {
+        score += 9;
+        matched.add(kw);
+      }
+    } else {
+      const exactTokenHit = taskTokens.includes(normKw);
+      const prefixHit = !exactTokenHit && normKw.length >= 4 && taskTokens.some((t) => t.length >= 4 && (t.startsWith(normKw) || normKw.startsWith(t)));
+      if (exactTokenHit) {
+        score += 7;
+        matched.add(kw);
+      } else if (prefixHit) {
+        score += 4;
+        matched.add(kw);
+      }
+    }
+  }
+  for (const tok of taskTokens) {
+    if (tok.length < 3) continue;
+    if (normDesc.includes(tok)) {
+      score += 2.5;
+      matched.add(tok);
+    }
+    if (normTriggers.includes(tok)) {
+      score += 2;
+      matched.add(tok);
+    }
+    if (normCategory.includes(tok)) {
+      score += 1.5;
+      matched.add(skill.category);
+    }
+  }
+  return {
+    score: Math.round(score * 10) / 10,
+    matchedTerms: Array.from(matched).slice(0, 8)
+  };
+}
+function selectRelevantSkills(task, options = {}) {
+  const cleanTask = String(task || "").trim();
+  const maxSkills = Math.max(1, Math.min(10, Number(options.maxSkills) || 4));
+  const registry = loadSkillsRegistry(options.registryPath);
+  const normalizedTask = normalizeText(cleanTask);
+  const taskTokens = tokenize(cleanTask);
+  const candidates = options.categoryId ? registry.skills.filter((s) => s.categoryId === options.categoryId) : registry.skills;
+  const scoredEnabled = [];
+  const scoredDisabled = [];
+  const MIN_RELEVANCE_SCORE = 4;
+  for (const skill of candidates) {
+    const { score, matchedTerms } = scoreSkillAgainstTask(skill, normalizedTask, taskTokens);
+    if (score >= MIN_RELEVANCE_SCORE) {
+      const item = { skill, score, matchedTerms };
+      if (skill.enabled) {
+        scoredEnabled.push(item);
+      } else {
+        scoredDisabled.push(item);
+      }
+    }
+  }
+  const sortMatches = (a, b) => b.score - a.score || Number(a.skill.order) - Number(b.skill.order);
+  scoredEnabled.sort(sortMatches);
+  scoredDisabled.sort(sortMatches);
+  return {
+    task: cleanTask,
+    selectedSkills: scoredEnabled.slice(0, maxSkills),
+    skippedDisabledSkills: scoredDisabled,
+    totalEvaluated: candidates.length,
+    maxSkills,
+    instructionsLoaded: false,
+    note: "S\xE9lection calcul\xE9e uniquement : aucune instruction SKILL.md n\u2019est inject\xE9e tant que loadSkillInstructions() n\u2019a pas lu les fichiers sur disque."
+  };
+}
+function loadSkillInstructions(skillIds, options = {}) {
+  const workspaceRoot = options.workspaceRoot || DEFAULT_WORKSPACE_ROOT;
+  const registry = loadSkillsRegistry(options.registryPath || getDefaultRegistryPath(workspaceRoot));
+  const results = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const rawId of skillIds) {
+    const id = typeof rawId === "string" ? rawId.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    if (!VALID_SKILL_ID_RE.test(id)) {
+      results.push({
+        skillId: id,
+        name: id,
+        title: id,
+        category: "",
+        canonicalPath: "",
+        sourceFile: "",
+        enabled: false,
+        loaded: false,
+        reason: "not_found",
+        bytesRead: 0,
+        sha256: null,
+        frontmatter: null,
+        instructions: null,
+        rawContent: null
+      });
+      continue;
+    }
+    const entry = registry.skills.find((s) => s.id === id);
+    if (!entry) {
+      results.push({
+        skillId: id,
+        name: id,
+        title: id,
+        category: "",
+        canonicalPath: "",
+        sourceFile: "",
+        enabled: false,
+        loaded: false,
+        reason: "not_found",
+        bytesRead: 0,
+        sha256: null,
+        frontmatter: null,
+        instructions: null,
+        rawContent: null
+      });
+      continue;
+    }
+    if (!entry.enabled) {
+      results.push({
+        skillId: entry.id,
+        name: entry.name,
+        title: entry.title,
+        category: entry.category,
+        canonicalPath: entry.canonicalPath,
+        sourceFile: entry.sourceFile,
+        enabled: false,
+        loaded: false,
+        reason: "skill_disabled",
+        bytesRead: 0,
+        sha256: null,
+        frontmatter: null,
+        instructions: null,
+        rawContent: null
+      });
+      continue;
+    }
+    const confinedPath = resolveConfinedAssetPath(
+      entry.sourceFile,
+      workspaceRoot,
+      options.assetsRoot
+    );
+    if (!confinedPath) {
+      results.push({
+        skillId: entry.id,
+        name: entry.name,
+        title: entry.title,
+        category: entry.category,
+        canonicalPath: entry.canonicalPath,
+        sourceFile: entry.sourceFile,
+        enabled: true,
+        loaded: false,
+        reason: "path_violation",
+        bytesRead: 0,
+        sha256: null,
+        frontmatter: null,
+        instructions: null,
+        rawContent: null
+      });
+      continue;
+    }
+    if (!fs7.existsSync(confinedPath)) {
+      results.push({
+        skillId: entry.id,
+        name: entry.name,
+        title: entry.title,
+        category: entry.category,
+        canonicalPath: entry.canonicalPath,
+        sourceFile: entry.sourceFile,
+        enabled: true,
+        loaded: false,
+        reason: "file_missing",
+        bytesRead: 0,
+        sha256: null,
+        frontmatter: null,
+        instructions: null,
+        rawContent: null
+      });
+      continue;
+    }
+    const rawContent = fs7.readFileSync(confinedPath, "utf8");
+    const bytesRead = Buffer.byteLength(rawContent, "utf8");
+    const sha256 = crypto4.createHash("sha256").update(rawContent).digest("hex");
+    const parsed = parseSkillMarkdown(rawContent);
+    results.push({
+      skillId: entry.id,
+      name: entry.name,
+      title: entry.title,
+      category: entry.category,
+      canonicalPath: entry.canonicalPath,
+      sourceFile: entry.sourceFile,
+      enabled: true,
+      loaded: true,
+      reason: "loaded_from_disk",
+      bytesRead,
+      sha256,
+      frontmatter: parsed.frontmatter,
+      instructions: parsed.instructions,
+      rawContent
+    });
+  }
+  return results;
+}
+function readRawSkillPreview(skillId, options = {}) {
+  const cleanId = assertValidSkillId(skillId);
+  const workspaceRoot = options.workspaceRoot || DEFAULT_WORKSPACE_ROOT;
+  const registry = loadSkillsRegistry(options.registryPath || getDefaultRegistryPath(workspaceRoot));
+  const skill = registry.skills.find((s) => s.id === cleanId);
+  if (!skill) return null;
+  const confinedPath = resolveConfinedAssetPath(
+    skill.sourceFile,
+    workspaceRoot,
+    options.assetsRoot
+  );
+  if (!confinedPath || !fs7.existsSync(confinedPath)) {
+    return {
+      skill,
+      loadedIntoAgentContext: false,
+      fileExists: false,
+      bytesRead: 0,
+      sha256: null,
+      frontmatter: null,
+      instructions: null,
+      rawContent: null
+    };
+  }
+  const rawContent = fs7.readFileSync(confinedPath, "utf8");
+  const bytesRead = Buffer.byteLength(rawContent, "utf8");
+  const sha256 = crypto4.createHash("sha256").update(rawContent).digest("hex");
+  const parsed = parseSkillMarkdown(rawContent);
+  return {
+    skill,
+    loadedIntoAgentContext: skill.enabled,
+    fileExists: true,
+    bytesRead,
+    sha256,
+    frontmatter: parsed.frontmatter,
+    instructions: parsed.instructions,
+    rawContent
+  };
+}
+function buildAgentWorkingContext(task, options = {}) {
+  const workspaceRoot = options.workspaceRoot || DEFAULT_WORKSPACE_ROOT;
+  const registryPath = options.registryPath || getDefaultRegistryPath(workspaceRoot);
+  const registry = loadSkillsRegistry(registryPath);
+  const explicitIds = Array.isArray(options.skillIds) ? options.skillIds.map((s) => String(s || "").trim()).filter(Boolean) : [];
+  const selectionMode = explicitIds.length > 0 ? "explicit" : "auto";
+  let selectedSkills = [];
+  let skippedDisabledSkills = [];
+  let targetIds = [];
+  if (selectionMode === "explicit") {
+    targetIds = explicitIds;
+    for (const id of explicitIds) {
+      const entry = registry.skills.find((s) => s.id === id);
+      if (entry) {
+        const item = {
+          skill: entry,
+          score: 100,
+          matchedTerms: ["selection-manuelle"]
+        };
+        if (entry.enabled) {
+          selectedSkills.push(item);
+        } else {
+          skippedDisabledSkills.push(item);
+        }
+      }
+    }
+  } else {
+    const selection = selectRelevantSkills(task, {
+      maxSkills: options.maxSkills,
+      categoryId: options.categoryId,
+      registryPath
+    });
+    selectedSkills = selection.selectedSkills;
+    skippedDisabledSkills = selection.skippedDisabledSkills;
+    targetIds = selectedSkills.map((m) => m.skill.id);
+  }
+  const loadedContexts = loadSkillInstructions(
+    selectionMode === "explicit" ? explicitIds : targetIds,
+    {
+      registryPath,
+      workspaceRoot,
+      assetsRoot: options.assetsRoot
+    }
+  );
+  const actuallyLoaded = loadedContexts.filter((c) => c.loaded && c.instructions);
+  const blocks = [];
+  blocks.push(
+    [
+      "=== CONTEXTE DE TRAVAIL AGENT : INSTRUCTIONS SKILLS CHARG\xC9ES DEPUIS LE DISQUE ===",
+      `T\xE2che demand\xE9e : ${String(task || "").trim() || "(aucune description fournie)"}`,
+      "Statut : Guides d\u2019instructions textuelles uniquement (aucun outil ex\xE9cutable implicite).",
+      `Fichiers SKILL.md r\xE9ellement lus : ${actuallyLoaded.length}`
+    ].join("\n")
+  );
+  if (actuallyLoaded.length === 0) {
+    blocks.push(
+      "Aucune instruction SKILL.md n\u2019a \xE9t\xE9 charg\xE9e dans le contexte (aucune comp\xE9tence active ne correspond ou toutes les cibles sont d\xE9sactiv\xE9es)."
+    );
+  } else {
+    for (const item of actuallyLoaded) {
+      blocks.push(
+        [
+          `--- [${item.name}] (${item.canonicalPath} \xB7 ${item.sourceFile} \xB7 ${item.bytesRead} octets \xB7 sha256:${item.sha256?.slice(0, 12)}) ---`,
+          item.frontmatter?.description ? `Objectif : ${item.frontmatter.description}` : "",
+          item.instructions || ""
+        ].filter(Boolean).join("\n")
+      );
+    }
+  }
+  if (skippedDisabledSkills.length > 0) {
+    blocks.push(
+      `Comp\xE9tences pertinentes IGNOR\xC9ES car d\xE9sactiv\xE9es (non charg\xE9es, non simul\xE9es) : ${skippedDisabledSkills.map((m) => m.skill.id).join(", ")}`
+    );
+  }
+  return {
+    task: String(task || "").trim(),
+    selectionMode,
+    selectedSkills,
+    skippedDisabledSkills,
+    loadedContexts,
+    workingContextPrompt: blocks.join("\n\n"),
+    verification: {
+      realFilesReadCount: actuallyLoaded.length,
+      skippedDisabledCount: skippedDisabledSkills.length,
+      notLoadedCount: loadedContexts.filter((c) => !c.loaded).length,
+      simulated: false,
+      honestyRule: registry.honestyRule
+    }
+  };
+}
+
+// server/routes/skillsRoutes.ts
+function createSkillsRouter() {
+  const router = Router();
+  router.get("/", (_req, res) => {
+    try {
+      const registry = loadSkillsRegistry();
+      const enabledCount = registry.skills.filter((s) => s.enabled).length;
+      return res.json({
+        success: true,
+        version: registry.version,
+        name: registry.name,
+        honestyRule: registry.honestyRule,
+        sourceReadme: registry.sourceReadme,
+        sourceIndex: registry.sourceIndex,
+        totalCount: registry.skills.length,
+        enabledCount,
+        disabledCount: registry.skills.length - enabledCount,
+        categories: registry.categories,
+        skills: registry.skills
+      });
+    } catch (err) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : "Erreur lecture registre skills."
+      });
+    }
+  });
+  router.post("/select", (req, res) => {
+    try {
+      const body = req.body || {};
+      const task = typeof body.task === "string" ? body.task.trim() : "";
+      if (!task || task.length > 2e3) {
+        return res.status(400).json({
+          success: false,
+          error: 'Le champ "task" est requis (1 \xE0 2000 caract\xE8res).'
+        });
+      }
+      const maxSkills = typeof body.maxSkills === "number" && Number.isFinite(body.maxSkills) ? Math.max(1, Math.min(10, Math.floor(body.maxSkills))) : 4;
+      const categoryId = typeof body.categoryId === "string" && body.categoryId.trim() ? body.categoryId.trim() : void 0;
+      const result = selectRelevantSkills(task, { maxSkills, categoryId });
+      return res.json({
+        success: true,
+        ...result
+      });
+    } catch (err) {
+      return res.status(400).json({
+        success: false,
+        error: err instanceof Error ? err.message : "Erreur lors de la s\xE9lection des skills."
+      });
+    }
+  });
+  router.post("/load-context", (req, res) => {
+    try {
+      const body = req.body || {};
+      const task = typeof body.task === "string" ? body.task.trim() : "";
+      const rawIds = Array.isArray(body.skillIds) ? body.skillIds.filter((x) => typeof x === "string").map((x) => x.trim()).filter(Boolean).slice(0, 20) : void 0;
+      if (!task && (!rawIds || rawIds.length === 0)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Fournissez une description "task" ou une liste "skillIds".'
+        });
+      }
+      if (task.length > 2e3) {
+        return res.status(400).json({
+          success: false,
+          error: "La t\xE2che d\xE9passe la limite de 2000 caract\xE8res."
+        });
+      }
+      const maxSkills = typeof body.maxSkills === "number" && Number.isFinite(body.maxSkills) ? Math.max(1, Math.min(10, Math.floor(body.maxSkills))) : 4;
+      const categoryId = typeof body.categoryId === "string" && body.categoryId.trim() ? body.categoryId.trim() : void 0;
+      const result = buildAgentWorkingContext(task, {
+        skillIds: rawIds,
+        maxSkills,
+        categoryId
+      });
+      return res.json({
+        success: true,
+        ...result
+      });
+    } catch (err) {
+      return res.status(400).json({
+        success: false,
+        error: err instanceof Error ? err.message : "Erreur chargement contexte skills."
+      });
+    }
+  });
+  router.get("/:id/content", (req, res) => {
+    try {
+      const id = assertValidSkillId(String(req.params.id || ""));
+      const preview = readRawSkillPreview(id);
+      if (!preview) {
+        return res.status(404).json({
+          success: false,
+          error: `Comp\xE9tence introuvable : ${id}`
+        });
+      }
+      return res.json({
+        success: true,
+        ...preview
+      });
+    } catch (err) {
+      return res.status(400).json({
+        success: false,
+        error: err instanceof Error ? err.message : "Identifiant skill invalide."
+      });
+    }
+  });
+  router.patch("/:id", (req, res) => {
+    try {
+      const id = assertValidSkillId(String(req.params.id || ""));
+      const body = req.body || {};
+      if (typeof body.enabled !== "boolean") {
+        return res.status(400).json({
+          success: false,
+          error: 'Le champ bool\xE9en "enabled" est requis.'
+        });
+      }
+      const updated = setSkillEnabled(id, body.enabled);
+      return res.json({
+        success: true,
+        ...updated
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Erreur mise \xE0 jour skill.";
+      const status = message.includes("introuvable") ? 404 : 400;
+      return res.status(status).json({
+        success: false,
+        error: message
+      });
+    }
+  });
   return router;
 }
 
 // server/services/whisperEngine.ts
 import { spawn } from "node:child_process";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // server/services/mandarinTools.ts
 var TRAD_TO_SIMP_PAIR_LIST = "\u611B\u7231 \u6200\u604B \u5922\u68A6 \u8072\u58F0 \u97FF\u54CD \u807D\u542C \u8AAA\u8BF4 \u8A71\u8BDD \u8A9E\u8BED \u8A5E\u8BCD \u98A8\u98CE \u96F2\u4E91 \u96FB\u7535 \u9583\u95EA \u6DDA\u6CEA \u50B7\u4F24 \u6A02\u4E50 \u6B61\u6B22 \u96E3\u96BE \u904E\u8FC7 \u4F86\u6765 \u958B\u5F00 \u95DC\u5173 \u9580\u95E8 \u6642\u65F6 \u9593\u95F4 \u9418\u949F \u9EDE\u70B9 \u908A\u8FB9 \u9060\u8FDC \u88E1\u91CC \u5F8C\u540E \u73FE\u73B0 \u9084\u8FD8 \u9019\u8FD9 \u500B\u4E2A \u5011\u4EEC \u59B3\u4F60 \u8AB0\u8C01 \u9EBC\u4E48 \u55CE\u5417 \u932F\u9519 \u5C0D\u5BF9 \u70BA\u4E3A \u8207\u4E0E \u8B93\u8BA9 \u7D66\u7ED9 \u5F9E\u4ECE \u570B\u56FD \u5BEB\u5199 \u8B80\u8BFB \u756B\u753B \u898B\u89C1 \u8996\u89C6 \u89BA\u89C9 \u8A8D\u8BA4 \u8B58\u8BC6 \u9078\u9009 \u64C7\u62E9 \u6C7A\u51B3 \u8B8A\u53D8 \u63DB\u6362 \u727D\u7275 \u81C9\u8138 \u767C\u53D1 \u982D\u5934 \u9AD4\u4F53 \u52D5\u52A8 \u975C\u9759 \u98DB\u98DE \u9032\u8FDB \u5C0B\u5BFB \u8D0F\u8D62 \u8F38\u8F93 \u6230\u6218 \u722D\u4E89 \u8B77\u62A4 \u5E6B\u5E2E \u8B1D\u8C22 \u8ACB\u8BF7 \u554F\u95EE \u61C9\u5E94 \u8A72\u8BE5 \u9808\u987B \u7E3D\u603B \u7D93\u7ECF \u5C07\u5C06 \u537B\u5374 \u96D6\u867D \u4E26\u5E76 \u7121\u65E0 \u6C92\u6CA1 \u50C5\u4EC5 \u5BE6\u5B9E \u969B\u9645 \u842C\u4E07 \u5104\u4EBF \u5169\u4E24 \u96D9\u53CC \u55AE\u5355 \u7368\u72EC \u865B\u865A \u6EFF\u6EE1 \u8F15\u8F7B \u5F37\u5F3A \u9E79\u54B8 \u9BAE\u9C9C \u8277\u8273 \u721B\u70C2 \u69AE\u8363 \u83EF\u534E \u9E97\u4E3D \u7D14\u7EAF \u6F54\u6D01 \u6DE8\u51C0 \u6FC1\u6D4A \u6DFA\u6D45 \u9059\u9065 \u5BEC\u5BBD \u5EE3\u5E7F \u5713\u5706 \u5F4E\u5F2F \u65B7\u65AD \u7E8C\u7EED \u9023\u8FDE \u7D50\u7ED3 \u7D42\u7EC8 \u820A\u65E7 \u6B72\u5C81 \u97FB\u97F5 \u8ABF\u8C03 \u7DDA\u7EBF \u6A23\u6837 \u7A2E\u79CD \u985E\u7C7B \u689D\u6761 \u5F35\u5F20 \u9846\u9897 \u9663\u9635 \u5834\u573A \u9801\u9875 \u66F8\u4E66 \u7D19\u7EB8 \u7B46\u7B14 \u865F\u53F7 \u78BC\u7801 \u5716\u56FE \u93E1\u955C \u71C8\u706F \u71D2\u70E7 \u7159\u70DF \u5875\u5C18 \u9435\u94C1 \u92FC\u94A2 \u5BF6\u5B9D \u8C9D\u8D1D \u947D\u94BB \u8ECA\u8F66 \u6A5F\u673A \u8F2A\u8F6E \u7063\u6E7E \u5CF6\u5C9B \u7058\u6EE9 \u51CD\u51BB \u98C4\u98D8 \u8F1D\u8F89 \u6EAB\u6E29 \u64C1\u62E5 \u639B\u6302 \u7661\u75F4 \u760B\u75AF \u61FC\u60E7 \u6182\u5FE7 \u9B31\u90C1 \u60B6\u95F7 \u7169\u70E6 \u60F1\u607C \u6190\u601C \u5805\u575A \u57F7\u6267 \u8AA0\u8BDA \u7FA9\u4E49 \u79AE\u793C \u9748\u7075 \u8E5F\u8FF9 \u8DE1\u8FF9 \u7DE3\u7F18 \u904B\u8FD0 \u6578\u6570 \u6046\u6052 \u66AB\u6682 \u6B77\u5386 \u9A57\u9A8C \u89F8\u89E6 \u88DC\u8865 \u5275\u521B \u7DE8\u7F16 \u7E54\u7EC7 \u7E6A\u7ED8 \u6E67\u6D8C \u8CBC\u8D34 \u7DCA\u7D27 \u9B06\u677E \u91CB\u91CA \u61F7\u6000 \u6E96\u51C6 \u5099\u5907 \u7E7C\u7EE7 \u6557\u8D25 \u52DD\u80DC \u8CA0\u8D1F \u8CAC\u8D23 \u64D4\u62C5 \u7576\u5F53 \u8AFE\u8BFA \u7D04\u7EA6 \u6703\u4F1A \u6B78\u5F52 \u8F49\u8F6C \u8D95\u8D76 \u84CB\u76D6 \u9396\u9501 \u9470\u94A5 \u555F\u542F \u6416\u6447 \u64FA\u6446 \u8569\u8361 \u7BC0\u8282 \u8A69\u8BD7 \u614B\u6001 \u6C23\u6C14 \u984F\u989C \u559A\u5524 \u5606\u53F9 \u8AD2\u8C05 \u9867\u987E".split(/\s+/);
@@ -3588,6 +5424,34 @@ var FR_UNAMBIGUOUS_FIXES = {
   nen: "n'en",
   lenfer: "l'enfer",
   lautre: "l'autre",
+  nimporte: "n'importe",
+  jusquau: "jusqu'au",
+  dautres: "d'autres",
+  quun: "qu'un",
+  quune: "qu'une",
+  puisquil: "puisqu'il",
+  puisquon: "puisqu'on",
+  lorsquil: "lorsqu'il",
+  lorsquon: "lorsqu'on",
+  jusquici: "jusqu'ici",
+  dabord: "d'abord",
+  dailleurs: "d'ailleurs",
+  jaurais: "j'aurais",
+  javais: "j'avais",
+  jetais: "j'\xE9tais",
+  jsuis: "j'suis",
+  jpeux: "j'peux",
+  jveux: "j'veux",
+  taurais: "t'aurais",
+  tavais: "t'avais",
+  tetais: "t'\xE9tais",
+  letincelle: "l'\xE9tincelle",
+  leternite: "l'\xE9ternit\xE9",
+  levidence: "l'\xE9vidence",
+  cetaient: "c'\xE9taient",
+  cetait: "c'\xE9tait",
+  taura: "t'aura",
+  maura: "m'aura",
   // Ligatures & unambiguous French diacritics / common typos
   coeur: "c\u0153ur",
   coeurs: "c\u0153urs",
@@ -3753,7 +5617,11 @@ var FR_UNAMBIGUOUS_FIXES = {
   connaitre: "conna\xEEtre",
   paraitre: "para\xEEtre",
   disparaitre: "dispara\xEEtre",
-  apparaitre: "appara\xEEtre"
+  apparaitre: "appara\xEEtre",
+  meme: "m\xEAme",
+  memes: "m\xEAmes",
+  apres: "apr\xE8s",
+  aupres: "aupr\xE8s"
 };
 var FR_CONTEXT_ONLY_FIXES = {
   reve: "r\xEAve",
@@ -3761,8 +5629,6 @@ var FR_CONTEXT_ONLY_FIXES = {
   fetes: "f\xEAtes",
   tete: "t\xEAte",
   tetes: "t\xEAtes",
-  meme: "m\xEAme",
-  memes: "m\xEAmes",
   ame: "\xE2me",
   ames: "\xE2mes",
   grace: "gr\xE2ce",
@@ -3771,9 +5637,7 @@ var FR_CONTEXT_ONLY_FIXES = {
   frere: "fr\xE8re",
   freres: "fr\xE8res",
   tres: "tr\xE8s",
-  apres: "apr\xE8s",
   pres: "pr\xE8s",
-  aupres: "aupr\xE8s",
   scene: "sc\xE8ne",
   scenes: "sc\xE8nes",
   creation: "cr\xE9ation",
@@ -3806,6 +5670,8 @@ var EN_FIXES = {
   shouldnt: "shouldn't",
   havent: "haven't",
   hasnt: "hasn't",
+  aint: "ain't",
+  imma: "I'mma",
   youre: "you're",
   youve: "you've",
   youll: "you'll",
@@ -3881,30 +5747,36 @@ function looksFrenchLine(line, langHint = "auto") {
   if (h.startsWith("fr")) return true;
   const s = ` ${String(line || "").toLowerCase()} `;
   if (/[éèêëàâçùûüîïôœ]/.test(s)) return true;
-  if (/\b(?:je|tu|il|elle|nous|vous|ils|elles|mon|ton|son|ma|ta|sa|mes|tes|ses|le|la|les|un|une|des|dans|avec|pour|sur|sous|sans|mais|comme|quand|tout|tous|est|suis|etre|cest|jai|coeur|lumiere|amour|chanson|voix|nuit|jour|rien|toujours|jamais)\b/.test(s)) {
+  if (/\b(?:je|tu|il|elle|nous|vous|ils|elles|mon|ton|son|ma|ta|sa|mes|tes|ses|le|la|les|un|une|des|dans|avec|pour|sur|sous|sans|mais|comme|quand|tout|tous|est|suis|etre|cest|jai|coeur|lumiere|amour|chanson|voix|nuit|jour|rien|toujours|jamais|parce|encore|alors|avant|apres|demain|hier|soleil|etoile|ciel|coeurs|mer|reve|reves)\b/.test(s)) {
     return true;
   }
+  if (/(?:^|\s)[cdjlmnst]['’][a-zà-ÿ]/i.test(s)) return true;
   return false;
 }
 function looksEnglishLine(line, langHint = "auto") {
   const h = String(langHint || "auto").toLowerCase();
   if (h.startsWith("en")) return true;
   const s = ` ${String(line || "").toLowerCase()} `;
-  if (/\b(?:i|you|we|they|the|and|with|for|from|this|that|your|my|our|love|night|heart|song|voice|feel|know|never|always|when|where|what|dont|cant|wont|youre|thats|im)\b/.test(s)) {
+  if (/\b(?:i|you|we|they|the|and|with|for|from|this|that|your|my|our|love|night|heart|song|voice|feel|know|never|always|when|where|what|dont|cant|wont|youre|thats|im|gonna|wanna|gotta|aint|cause|through|forever|together|tonight|breath|dreams)\b/.test(s)) {
     return true;
   }
+  if (/\b(?:i['’]m|don['’]t|can['’]t|won['’]t|you['’]re|it['’]s|we['’]re|they['’]re)\b/i.test(s)) return true;
   return false;
 }
 function detectLyricsLanguage(lines, hintLang = "auto") {
   const h = String(hintLang || "auto").trim();
   if (h && h !== "auto" && h !== "multi") return h;
   const joined = lines.join("\n");
-  if (containsHanzi(joined)) return detectMandarinScript(joined);
-  if (/[\u3040-\u30ff]/.test(joined)) return "ja";
-  if (/[\uac00-\ud7af]/.test(joined)) return "ko";
+  const hasZh = containsHanzi(joined);
   const frHits = lines.filter((l) => looksFrenchLine(l, "auto")).length;
   const enHits = lines.filter((l) => looksEnglishLine(l, "auto")).length;
-  if (frHits > 0 && enHits > 0 && Math.abs(frHits - enHits) <= 1) return "multi";
+  if (hasZh) {
+    if (frHits >= 2 || enHits >= 2) return "multi";
+    return detectMandarinScript(joined);
+  }
+  if (/[\u3040-\u30ff]/.test(joined)) return "ja";
+  if (/[\uac00-\ud7af]/.test(joined)) return "ko";
+  if (frHits > 0 && enHits > 0 && Math.abs(frHits - enHits) <= Math.max(1, Math.floor((frHits + enHits) * 0.35))) return "multi";
   if (frHits >= enHits && frHits > 0) return "fr";
   if (enHits > 0) return "en";
   return "auto";
@@ -3935,6 +5807,19 @@ function analyzeAndFixOrthography(rawLines, langHint = "auto") {
     }
     const isFr = looksFrenchLine(trimmed, detectedLanguage);
     const isEn = looksEnglishLine(trimmed, detectedLanguage);
+    if (isFr) {
+      const beforeElision = trimmed;
+      trimmed = trimmed.replace(/\b(j)\s+(ai|avais|étais|etais|aurai|aurais|suis|en|y)\b/gi, (_, a, b) => `${a}'${b}`).replace(/\b(c)\s+(est|était|etait|étaient|etaient)\b/gi, (_, a, b) => `${a}'${b}`).replace(/\b(n)\s+(est|était|etait|ai|as|a|ont|en|y)\b/gi, (_, a, b) => `${a}'${b}`).replace(/\b(qu)\s+(il|ils|elle|elles|on|un|une|en|y|est)\b/gi, (_, a, b) => `${a}'${b}`).replace(/\b(d)\s+(un|une|or|ici|abord|ailleurs|amour|accord|autres)\b/gi, (_, a, b) => `${a}'${b}`).replace(/\b(l)\s+(amour|espoir|ombre|étoile|etoile|histoire|instant|univers|horizon|enfer|autre|étincelle|etincelle|éternité|eternite|évidence|evidence)\b/gi, (_, a, b) => `${a}'${b}`);
+      if (trimmed !== beforeElision) {
+        changes.push({
+          lineIdx,
+          wordIdx: 0,
+          original: beforeElision,
+          corrected: trimmed,
+          source: "orthography"
+        });
+      }
+    }
     const parts = trimmed.split(/(\s+)/);
     let wordIdx = 0;
     for (let pi = 0; pi < parts.length; pi++) {
@@ -4073,6 +5958,514 @@ function evaluateVoiceWordRepair(userWordRaw, voiceWordRaw, phoneticSim, voiceRe
   return { shouldReplace: false, finalWord: uCore, reason: "none" };
 }
 
+// server/services/aiTranscriptionPostProcessor.ts
+var TRANSCRIPT_HALLUCINATION_PATTERNS = [
+  /sous-titres?\s+(?:r[ée]alis[ée]s?|par|d['’])/i,
+  /sous-titrage\s+(?:st|par)/i,
+  /amara\.org/i,
+  /merci\s+d['’]avoir\s+regard[ée]/i,
+  /n['’]oubliez\s+pas\s+de\s+vous\s+abonner/i,
+  /thank\s+you\s+for\s+watching/i,
+  /thanks?\s+for\s+watching/i,
+  /please\s+subscribe/i,
+  /like\s+and\s+subscribe/i,
+  /all\s+rights\s+reserved/i,
+  /请不吝点赞|订阅.*频道|转发.*打赏|明镜与点点|优优独播剧场|感谢收看|谢谢观看|中文字幕|字幕提供|字幕制作|更多精彩|点赞关注/,
+  /^[\[(]?\s*(?:music|applause|laughter|silence|noise|musique|applaudissements)\s*[\])]?$/i,
+  /^[.\s,!?…\-♪♫*。，！？、；：]+$/
+];
+function isAsrHallucinationLine(text) {
+  const clean = String(text || "").trim();
+  if (!clean) return true;
+  if (/^\[(?:INSTRUMENTAL|UNCLEAR|interlude[^\]]*)\]$/i.test(clean)) return false;
+  return TRANSCRIPT_HALLUCINATION_PATTERNS.some((rx) => rx.test(clean));
+}
+function tokenizeMultilingualLine(text) {
+  const clean = String(text || "").trim();
+  if (!clean) return [];
+  return clean.match(
+    /[¿¡"«'(\[]?[A-Za-zÀ-ÿ\u0100-\u024f\u1e00-\u1eff0-9]+(?:['’\-][A-Za-zÀ-ÿ\u0100-\u024f\u1e00-\u1eff0-9]+)*[,.;:!?…»"')\]♪♫]*|[\u4e00-\u9fff\u3400-\u4dbf][、。，．！？…]?|[\u3040-\u309f\u30a0-\u30ff][\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308e\u30a1\u30a3\u30a5\u30a7\u30a9\u30c3\u30e3\u30e5\u30e7\u30ee\u30fc]*|[\uac00-\ud7af]+|[^\s]/g
+  ) || [clean];
+}
+function estimateMultilingualTokenWeight(token) {
+  const core = String(token || "").replace(
+    /[^A-Za-zÀ-ÿ\u0100-\u024f\u1e00-\u1eff0-9\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g,
+    ""
+  );
+  if (!core) return 0.35;
+  if (/[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/.test(core)) {
+    return Math.max(0.95, Array.from(core).length * 1.25);
+  }
+  const vowels = core.match(/[aeiouyàâäéèêëîïôöùûüÿæœ]+/gi);
+  const syllables = vowels ? vowels.length : 1;
+  return Math.max(0.65, syllables * 0.92 + core.length * 0.14);
+}
+function classifyLineLanguage(text, hintLang = "auto") {
+  const clean = String(text || "").trim();
+  if (!clean || /^\[(?:INSTRUMENTAL|UNCLEAR|interlude)/i.test(clean)) return "";
+  const hasHanzi = containsHanzi(clean);
+  const hasKana = /[\u3040-\u30ff]/.test(clean);
+  const hasHangul = /[\uac00-\ud7af]/.test(clean);
+  const latinWords = clean.match(/[A-Za-zÀ-ÿ\u0100-\u024f'’\-]{2,}/g) || [];
+  const hasSignificantLatin = latinWords.length >= 2;
+  if (hasHanzi) {
+    const zhCode = hintLang === "zh-Hans" || hintLang === "zh" ? "zh-Hans" : hintLang === "zh-Hant" ? "zh-Hant" : detectMandarinScript(clean);
+    if (hasSignificantLatin && (looksEnglishLine(clean, "auto") || looksFrenchLine(clean, "auto"))) {
+      return "multi";
+    }
+    return zhCode;
+  }
+  if (hasKana) return hasSignificantLatin ? "multi" : "ja";
+  if (hasHangul) return hasSignificantLatin ? "multi" : "ko";
+  const isFr = looksFrenchLine(clean, "auto");
+  const isEn = looksEnglishLine(clean, "auto");
+  if (isFr && !isEn) return "fr";
+  if (isEn && !isFr) return "en";
+  if (isFr && isEn) {
+    if (/[éèêëàâçùûüîïôœ]/i.test(clean) || /(?:^|\s)[cdjlmnst]['’][a-zà-ÿ]/i.test(clean)) {
+      return "fr";
+    }
+    return hintLang === "fr" || hintLang === "en" ? hintLang : "multi";
+  }
+  if (/[ñáéíóú¿¡]/i.test(clean)) return "es";
+  if (/[äöüß]/i.test(clean)) return "de";
+  if (hintLang && hintLang !== "auto" && hintLang !== "multi") return hintLang;
+  return "en";
+}
+function buildCharTimingsSimple(wordText, start, end) {
+  const chars = Array.from(wordText);
+  const n = chars.length;
+  if (!n || end <= start) return chars.map((ch) => ({ ch, start, end }));
+  const weights = chars.map((ch) => {
+    if (/[aeiouyàâäéèêëîïôöùûüÿæœ]/i.test(ch)) return 1.35;
+    if (/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(ch)) return 1.4;
+    if (/[a-zA-Z0-9À-ÿ]/.test(ch)) return 0.9;
+    return 0.3;
+  });
+  const total = weights.reduce((a, b) => a + b, 0) || n;
+  const dur = end - start;
+  let cur = start;
+  return chars.map((ch, idx) => {
+    const step = weights[idx] / total * dur;
+    const cs = +cur.toFixed(3);
+    cur += step;
+    const ce = idx === n - 1 ? +end.toFixed(3) : +Math.max(cs + 8e-3, cur).toFixed(3);
+    return { ch, start: cs, end: ce };
+  });
+}
+function normTokenKey(s) {
+  return String(s || "").toLowerCase().replace(/œ/g, "oe").replace(/æ/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/g, "");
+}
+function redistributeWordsForPolishedLine(polishedText, line) {
+  const oldWords = Array.isArray(line?.words) ? line.words : [];
+  const nextTokens = tokenizeMultilingualLine(polishedText);
+  if (!nextTokens.length) return oldWords;
+  if (oldWords.length === nextTokens.length) {
+    return oldWords.map((w, wi) => {
+      const nextText = nextTokens[wi];
+      if (nextText === w.text) return w;
+      const ws = Number(w.start) || 0;
+      const we = Math.max(ws + 0.015, Number(w.end) || ws + 0.15);
+      return {
+        ...w,
+        text: nextText,
+        chars: buildCharTimingsSimple(nextText, ws, we)
+      };
+    });
+  }
+  const ls = Number(line?.start) || (oldWords[0] ? Number(oldWords[0].start) : 0) || 0;
+  const le = Math.max(
+    ls + 0.12,
+    Number(line?.end) || (oldWords.length ? Number(oldWords[oldWords.length - 1].end) : ls + 2)
+  );
+  const avgRec = oldWords.length ? +(oldWords.reduce((s, w) => s + (Number(w.recognitionConfidence) || 0.85), 0) / oldWords.length).toFixed(3) : Number(line?.recognitionConfidence) || 0.85;
+  const avgAlign = oldWords.length ? +(oldWords.reduce((s, w) => s + (Number(w.alignmentConfidence) || 0.82), 0) / oldWords.length).toFixed(3) : Number(line?.alignmentConfidence) || 0.82;
+  if (oldWords.length > 0) {
+    const out = [];
+    let oi = 0;
+    let ni = 0;
+    let failedDiff = false;
+    while (ni < nextTokens.length && oi < oldWords.length) {
+      const nKey = normTokenKey(nextTokens[ni]);
+      const oKey = normTokenKey(oldWords[oi]?.text || "");
+      if (nKey && nKey === oKey) {
+        const w = oldWords[oi];
+        const ws = Number(w.start) || ls;
+        const we = Math.max(ws + 0.015, Number(w.end) || ws + 0.12);
+        out.push({
+          ...w,
+          text: nextTokens[ni],
+          chars: nextTokens[ni] === w.text && Array.isArray(w.chars) ? w.chars : buildCharTimingsSimple(nextTokens[ni], ws, we)
+        });
+        oi++;
+        ni++;
+        continue;
+      }
+      let mergedCount = 0;
+      let accOld = "";
+      for (let k = oi; k < Math.min(oldWords.length, oi + 4); k++) {
+        accOld += normTokenKey(oldWords[k]?.text || "");
+        if (k > oi && nKey && accOld === nKey) {
+          mergedCount = k - oi + 1;
+          break;
+        }
+      }
+      if (mergedCount >= 2) {
+        const firstW = oldWords[oi];
+        const lastW = oldWords[oi + mergedCount - 1];
+        const ws = +(Number(firstW.start) || ls).toFixed(3);
+        const we = +Math.max(ws + 0.02, Number(lastW.end) || ws + 0.14).toFixed(3);
+        const slice = oldWords.slice(oi, oi + mergedCount);
+        const rec = +(slice.reduce((s, x) => s + (Number(x.recognitionConfidence) || avgRec), 0) / mergedCount).toFixed(3);
+        const alg = +(slice.reduce((s, x) => s + (Number(x.alignmentConfidence) || avgAlign), 0) / mergedCount).toFixed(3);
+        out.push({
+          ...firstW,
+          text: nextTokens[ni],
+          start: ws,
+          end: we,
+          chars: buildCharTimingsSimple(nextTokens[ni], ws, we),
+          recognitionConfidence: rec,
+          alignmentConfidence: alg
+        });
+        oi += mergedCount;
+        ni++;
+        continue;
+      }
+      let splitCount = 0;
+      let accNew = "";
+      for (let m = ni; m < Math.min(nextTokens.length, ni + 6); m++) {
+        accNew += normTokenKey(nextTokens[m]);
+        if (m > ni && oKey && accNew === oKey) {
+          splitCount = m - ni + 1;
+          break;
+        }
+      }
+      if (splitCount >= 2) {
+        const w = oldWords[oi];
+        const ws = Number(w.start) || ls;
+        const we = Math.max(ws + 0.03, Number(w.end) || ws + 0.25);
+        const subToks = nextTokens.slice(ni, ni + splitCount);
+        const subWeights = subToks.map(estimateMultilingualTokenWeight);
+        const sumW = subWeights.reduce((a, b) => a + b, 0) || splitCount;
+        let curT = ws;
+        subToks.forEach((tk, si) => {
+          const dur = subWeights[si] / sumW * (we - ws);
+          const sws = +curT.toFixed(3);
+          curT += dur;
+          const swe = si === subToks.length - 1 ? +we.toFixed(3) : +Math.max(sws + 0.015, curT).toFixed(3);
+          out.push({
+            ...w,
+            text: tk,
+            start: sws,
+            end: swe,
+            chars: buildCharTimingsSimple(tk, sws, swe)
+          });
+        });
+        oi++;
+        ni += splitCount;
+        continue;
+      }
+      failedDiff = true;
+      break;
+    }
+    if (!failedDiff && oi === oldWords.length && ni === nextTokens.length && out.length === nextTokens.length) {
+      return out;
+    }
+    if (out.length > 0 && ni < nextTokens.length && oi === oldWords.length) {
+      const lastAlignedEnd = Number(out[out.length - 1].end) || ls;
+      const tailTokens = nextTokens.slice(ni);
+      const tailStart = Math.max(ls, Math.min(le - 0.04 * tailTokens.length, lastAlignedEnd));
+      const tWeights = tailTokens.map(estimateMultilingualTokenWeight);
+      const tSum = tWeights.reduce((a, b) => a + b, 0) || tailTokens.length;
+      let curT = tailStart;
+      tailTokens.forEach((tk, wi) => {
+        const dur = tWeights[wi] / tSum * Math.max(0.05 * tailTokens.length, le - tailStart);
+        const ws = +curT.toFixed(3);
+        curT += dur;
+        const we = wi === tailTokens.length - 1 ? +le.toFixed(3) : +Math.max(ws + 0.015, curT).toFixed(3);
+        out.push({
+          text: tk,
+          start: ws,
+          end: we,
+          chars: buildCharTimingsSimple(tk, ws, we),
+          recognitionConfidence: avgRec,
+          alignmentConfidence: avgAlign,
+          audioClarity: Number(oldWords[0]?.audioClarity) || 0.78,
+          vocalOverlap: Number(oldWords[0]?.vocalOverlap) || 0.1,
+          recognitionUncertainty: +(1 - Math.min(0.95, 0.5 * avgRec + 0.5 * avgAlign)).toFixed(3),
+          qualityTier: avgRec >= 0.78 && avgAlign >= 0.78 ? "HIGH" : avgRec >= 0.6 ? "MEDIUM" : "LOW",
+          speaker: line?.speaker || "Lead",
+          flags: Array.isArray(line?.flags) ? line.flags.slice() : []
+        });
+      });
+      return out;
+    }
+  }
+  const weights = nextTokens.map(estimateMultilingualTokenWeight);
+  const totalWeight = weights.reduce((a, b) => a + b, 0) || nextTokens.length;
+  let cur = ls;
+  return nextTokens.map((tk, wi) => {
+    const dur = weights[wi] / totalWeight * (le - ls);
+    const ws = +cur.toFixed(3);
+    cur += dur;
+    const we = wi === nextTokens.length - 1 ? +le.toFixed(3) : +Math.max(ws + 0.015, cur).toFixed(3);
+    return {
+      text: tk,
+      start: ws,
+      end: we,
+      chars: buildCharTimingsSimple(tk, ws, we),
+      recognitionConfidence: avgRec,
+      alignmentConfidence: avgAlign,
+      audioClarity: Number(oldWords[0]?.audioClarity) || 0.78,
+      vocalOverlap: Number(oldWords[0]?.vocalOverlap) || 0.1,
+      recognitionUncertainty: +(1 - Math.min(0.95, 0.5 * avgRec + 0.5 * avgAlign)).toFixed(3),
+      qualityTier: avgRec >= 0.78 && avgAlign >= 0.78 ? "HIGH" : avgRec >= 0.6 ? "MEDIUM" : "LOW",
+      speaker: line?.speaker || "Lead",
+      flags: Array.isArray(line?.flags) ? line.flags.slice() : []
+    };
+  });
+}
+function buildGlossaryLookup(learnedGlossary) {
+  const latinMap = /* @__PURE__ */ new Map();
+  const zhPhrases = [];
+  if (!learnedGlossary) return { latinMap, zhPhrases };
+  const addLatinList = (arr) => {
+    if (!Array.isArray(arr)) return;
+    for (const raw of arr) {
+      const clean = String(raw || "").trim();
+      if (!clean || containsHanzi(clean)) continue;
+      const key = normTokenKey(clean);
+      if (key.length >= 3 && !latinMap.has(key)) {
+        latinMap.set(key, clean);
+      }
+    }
+  };
+  addLatinList(learnedGlossary.custom);
+  addLatinList(learnedGlossary.fr);
+  addLatinList(learnedGlossary.en);
+  for (const raw of [...learnedGlossary.zh || [], ...learnedGlossary.custom || []]) {
+    const clean = String(raw || "").trim();
+    if (clean && containsHanzi(clean) && Array.from(clean).length >= 2) {
+      zhPhrases.push(clean);
+    }
+  }
+  return { latinMap, zhPhrases };
+}
+function applyLearnedGlossaryToText(text, lookup) {
+  if (!text || !lookup.latinMap.size && !lookup.zhPhrases.length) return text;
+  let out = text;
+  if (lookup.latinMap.size) {
+    const wsParts = out.split(/(\s+)/);
+    const wordPositions = [];
+    for (let i = 0; i < wsParts.length; i++) {
+      if (wsParts[i] && !/^\s+$/.test(wsParts[i])) wordPositions.push(i);
+    }
+    if (wordPositions.length >= 2) {
+      let wp = 0;
+      while (wp < wordPositions.length) {
+        let matchedSpan = 0;
+        let matchedVal = "";
+        for (let span = Math.min(5, wordPositions.length - wp); span >= 2; span--) {
+          const sliceWords = wordPositions.slice(wp, wp + span).map((idx) => wsParts[idx]);
+          const combinedKey = sliceWords.map((w) => normTokenKey(w)).join("");
+          if (combinedKey.length >= 4 && lookup.latinMap.has(combinedKey)) {
+            matchedSpan = span;
+            matchedVal = lookup.latinMap.get(combinedKey);
+            break;
+          }
+        }
+        if (matchedSpan >= 2 && matchedVal) {
+          const firstIdx = wordPositions[wp];
+          const lastIdx = wordPositions[wp + matchedSpan - 1];
+          const firstTok = wsParts[firstIdx];
+          const cased = /^[A-ZÀ-ÖØ-Þ]/.test(firstTok) && /^[a-zà-öø-ÿ]/.test(matchedVal) ? matchedVal.charAt(0).toUpperCase() + matchedVal.slice(1) : matchedVal;
+          wsParts[firstIdx] = cased;
+          for (let j = firstIdx + 1; j <= lastIdx; j++) wsParts[j] = "";
+          wp += matchedSpan;
+        } else {
+          wp++;
+        }
+      }
+      out = wsParts.join("").replace(/[ \t]{2,}/g, " ").trim();
+    }
+    out = out.replace(
+      /\b([A-Za-zÀ-ÿ\u0100-\u024f]+(?:['’\-][A-Za-zÀ-ÿ\u0100-\u024f]+)*)\b/g,
+      (full) => {
+        const k = normTokenKey(full);
+        const learned = lookup.latinMap.get(k);
+        if (!learned || learned === full) return full;
+        if (/^[A-ZÀ-ÖØ-Þ]/.test(full) && /^[a-zà-öø-ÿ]/.test(learned)) {
+          return learned.charAt(0).toUpperCase() + learned.slice(1);
+        }
+        return learned;
+      }
+    );
+  }
+  return out;
+}
+function postProcessTranscribedLines(params) {
+  const {
+    lines: rawLines = [],
+    langHint = "auto",
+    declaredLanguage = "auto",
+    declaredLanguages = [],
+    qualityConditions = {},
+    learnedGlossary
+  } = params;
+  const glossaryLookup = buildGlossaryLookup(learnedGlossary);
+  let filteredHallucinationCount = 0;
+  const nonHallucinated = [];
+  for (const ln of rawLines) {
+    const txt = String(ln?.text || "").trim();
+    if (!ln?.isInstrumentalSection && isAsrHallucinationLine(txt)) {
+      filteredHallucinationCount++;
+      continue;
+    }
+    const prev = nonHallucinated[nonHallucinated.length - 1];
+    if (prev && !ln?.isInstrumentalSection && !prev.isInstrumentalSection && txt.length <= 24 && txt.toLowerCase() === String(prev.text || "").trim().toLowerCase() && Math.abs((Number(ln.start) || 0) - (Number(prev.end) || 0)) < 0.18 && (Number(ln.end) || 0) - (Number(ln.start) || 0) < 0.55) {
+      filteredHallucinationCount++;
+      continue;
+    }
+    nonHallucinated.push(ln);
+  }
+  let effectiveOrthHint = langHint && langHint !== "auto" && langHint !== "multi" ? langHint : "auto";
+  if (effectiveOrthHint === "auto") {
+    const allText = nonHallucinated.filter((l) => !l.isInstrumentalSection).map((l) => l.text).join("\n");
+    if (containsHanzi(allText) && !looksFrenchLine(allText, "auto") && !looksEnglishLine(allText, "auto")) {
+      effectiveOrthHint = detectMandarinScript(allText);
+    }
+  }
+  const lineTextsOnly = nonHallucinated.map((l) => l.isInstrumentalSection ? "" : String(l.text || ""));
+  const orthoAudit = analyzeAndFixOrthography(lineTextsOnly, effectiveOrthHint);
+  const langCounts = /* @__PURE__ */ new Map();
+  let reviewRequiredCount = 0;
+  let glossaryAppliedCount = 0;
+  let clarityPenalty = 0;
+  if (qualityConditions.isNoisy) clarityPenalty += 0.05;
+  if (qualityConditions.isReverberated) clarityPenalty += 0.04;
+  if (qualityConditions.isDistorted) clarityPenalty += 0.06;
+  if (qualityConditions.hasOverlappingSingers) clarityPenalty += 0.04;
+  const preProcessedLines = nonHallucinated.map((ln, idx) => {
+    if (ln.isInstrumentalSection) return ln;
+    let polished = orthoAudit.correctedLines[idx] || ln.text;
+    const withGlossary = applyLearnedGlossaryToText(polished, glossaryLookup);
+    if (withGlossary !== polished) {
+      polished = withGlossary;
+      glossaryAppliedCount++;
+    }
+    let updatedWords = Array.isArray(ln.words) ? ln.words : [];
+    let updatedText = ln.text;
+    if (polished && polished !== ln.text) {
+      updatedText = polished;
+      updatedWords = redistributeWordsForPolishedLine(polished, ln);
+    }
+    const perLineHint = effectiveOrthHint !== "auto" ? effectiveOrthHint : ln.language || declaredLanguage || "auto";
+    const inferredLang = classifyLineLanguage(updatedText, perLineHint);
+    const resolvedLineLang = ln.language && ln.language !== "auto" && ln.language !== "multi" && ln.language !== "instrumental" ? inferredLang === "zh-Hans" || inferredLang === "zh-Hant" ? inferredLang : ln.language : inferredLang;
+    if (resolvedLineLang && resolvedLineLang !== "auto" && resolvedLineLang !== "multi" && resolvedLineLang !== "instrumental") {
+      langCounts.set(resolvedLineLang, (langCounts.get(resolvedLineLang) || 0) + 1);
+    } else if (resolvedLineLang === "multi") {
+      if (containsHanzi(updatedText)) {
+        const zhCode = detectMandarinScript(updatedText);
+        langCounts.set(zhCode, (langCounts.get(zhCode) || 0) + 1);
+      }
+      if (looksFrenchLine(updatedText, "auto")) {
+        langCounts.set("fr", (langCounts.get("fr") || 0) + 1);
+      }
+      if (looksEnglishLine(updatedText, "auto")) {
+        langCounts.set("en", (langCounts.get("en") || 0) + 1);
+      }
+    }
+    const isUnclearMarker = Boolean(ln.unclear) || /\[unclear/i.test(updatedText);
+    const calibratedWords = updatedWords.map((w) => {
+      const baseRec = Number(w.recognitionConfidence) || 0.85;
+      const baseAlign = Number(w.alignmentConfidence) || 0.85;
+      const adjRec = +Math.max(0.08, Math.min(0.98, baseRec - clarityPenalty * 0.5)).toFixed(3);
+      const adjAlign = +Math.max(0.08, Math.min(0.98, baseAlign - clarityPenalty * 0.4)).toFixed(3);
+      const wFlags = Array.isArray(w.flags) ? w.flags.slice() : [];
+      const wReview = isUnclearMarker || w.qualityTier === "LOW" || adjRec < 0.66 || adjAlign < 0.62 || wFlags.includes("uncertain_word") || wFlags.includes("misrecognized_word");
+      return {
+        ...w,
+        recognitionConfidence: adjRec,
+        alignmentConfidence: adjAlign,
+        reviewRequired: wReview
+      };
+    });
+    const lineRec = calibratedWords.length ? +(calibratedWords.reduce((s, w) => s + w.recognitionConfidence, 0) / calibratedWords.length).toFixed(3) : +Math.max(0.08, Math.min(0.98, (Number(ln.recognitionConfidence) || 0.85) - clarityPenalty * 0.5)).toFixed(3);
+    const lineReview = isUnclearMarker || lineRec < 0.68 || calibratedWords.some((w) => w.reviewRequired);
+    if (lineReview) reviewRequiredCount++;
+    return {
+      ...ln,
+      text: updatedText,
+      language: resolvedLineLang || ln.language || "",
+      recognitionConfidence: lineRec,
+      reviewRequired: lineReview,
+      words: calibratedWords
+    };
+  });
+  const chorusQualityScore = (t, c) => c + (/[àâäéèêëîïôöùûüÿçœæ]/i.test(t) ? 0.025 : 0) + (/['’]/.test(t) ? 0.015 : 0);
+  const bestByNormKey = /* @__PURE__ */ new Map();
+  preProcessedLines.forEach((ln, idx) => {
+    if (!ln || ln.isInstrumentalSection || /\[unclear/i.test(ln.text)) return;
+    const key = normTokenKey(ln.text);
+    if (key.length < 6) return;
+    const conf = Number(ln.recognitionConfidence) || 0.8;
+    const score = chorusQualityScore(ln.text, conf);
+    const existing = bestByNormKey.get(key);
+    if (!existing || score > existing.score + 0.015) {
+      bestByNormKey.set(key, { text: ln.text, conf, score, idx });
+    }
+  });
+  const chorusCountByKey = /* @__PURE__ */ new Map();
+  preProcessedLines.forEach((ln) => {
+    if (!ln || ln.isInstrumentalSection) return;
+    const k = normTokenKey(ln.text);
+    if (k.length >= 6) chorusCountByKey.set(k, (chorusCountByKey.get(k) || 0) + 1);
+  });
+  const processedLines = preProcessedLines.map((ln, idx) => {
+    if (!ln || ln.isInstrumentalSection) return ln;
+    const key = normTokenKey(ln.text);
+    const isRepeat = (chorusCountByKey.get(key) || 0) >= 2;
+    const best = bestByNormKey.get(key);
+    const curScore = chorusQualityScore(ln.text, Number(ln.recognitionConfidence) || 0.8);
+    if (best && best.idx !== idx && best.text !== ln.text && best.score >= curScore + 0.025) {
+      const nextWords = redistributeWordsForPolishedLine(best.text, ln);
+      return {
+        ...ln,
+        text: best.text,
+        isRepeatedChorus: ln.isRepeatedChorus || isRepeat,
+        words: nextWords
+      };
+    }
+    if (isRepeat && !ln.isRepeatedChorus) {
+      return { ...ln, isRepeatedChorus: true };
+    }
+    return ln;
+  });
+  const orderedFromLines = Array.from(langCounts.entries()).sort((a, b) => b[1] - a[1]).map(([code]) => code);
+  const mergedLangSet = new Set(orderedFromLines);
+  for (const dl of declaredLanguages) {
+    const cleanDl = String(dl || "").trim();
+    if (cleanDl && cleanDl !== "auto" && cleanDl !== "multi" && cleanDl !== "instrumental") {
+      if (cleanDl === "zh" && (mergedLangSet.has("zh-Hans") || mergedLangSet.has("zh-Hant"))) continue;
+      mergedLangSet.add(cleanDl);
+    }
+  }
+  const detectedLanguages = Array.from(mergedLangSet);
+  let primaryLanguage = declaredLanguage && declaredLanguage !== "auto" && declaredLanguage !== "instrumental" ? declaredLanguage : orderedFromLines[0] || (detectedLanguages[0] || "auto");
+  if (detectedLanguages.length > 1) {
+    primaryLanguage = "multi";
+  }
+  return {
+    lines: processedLines,
+    primaryLanguage,
+    detectedLanguages,
+    orthographyFixCount: orthoAudit.changes.length + glossaryAppliedCount,
+    filteredHallucinationCount,
+    reviewRequiredCount
+  };
+}
+
 // server/services/whisperEngine.ts
 var LANG_TO_WHISPER = {
   fr: "french",
@@ -4113,7 +6506,7 @@ async function getWhisperPipeline() {
   if (!pipelinePromise) {
     pipelinePromise = (async () => {
       const { pipeline, env } = await import("@huggingface/transformers");
-      env.cacheDir = path8.resolve(process.cwd(), ".cache/huggingface");
+      env.cacheDir = path9.resolve(process.cwd(), ".cache/huggingface");
       const asr = await pipeline("automatic-speech-recognition", "Xenova/whisper-base", {
         dtype: { encoder_model: "q8", decoder_model_merged: "q8" }
       });
@@ -4205,7 +6598,7 @@ async function isolateVocalsPcm16k(audioBase64, separatedVocalBase64, preferIsol
         "-i",
         "pipe:0",
         "-af",
-        "highpass=f=95,lowpass=f=7500,afftdn=nf=-20,dynaudnorm=f=120:g=7",
+        "highpass=f=105,lowpass=f=7600,equalizer=f=2800:t=q:w=1.4:g=2.5,afftdn=nf=-22,dynaudnorm=f=120:g=6",
         "-ac",
         "1",
         "-ar",
@@ -4278,6 +6671,91 @@ function inferPrimaryScriptLang(text, hintLang = "auto") {
   if (/[äöüß]/i.test(s)) return "de";
   return "en";
 }
+function snapWordBoundariesToPcm16k(tokens, pcm, clipDurationSec, sr = 16e3) {
+  if (!tokens.length || !pcm.length) {
+    return tokens.map((t) => ({ ...t, alignConf: 0.84 }));
+  }
+  const hop = Math.max(1, Math.round(sr / 100));
+  const nFrames = Math.floor(pcm.length / hop);
+  if (nFrames < 4) {
+    return tokens.map((t) => ({ ...t, alignConf: 0.84 }));
+  }
+  const rmsEnv = new Float32Array(nFrames);
+  let rmsSum = 0;
+  for (let f = 0; f < nFrames; f++) {
+    const i0 = f * hop;
+    const i1 = Math.min(pcm.length, i0 + hop);
+    let s = 0;
+    for (let i = i0; i < i1; i++) s += pcm[i] * pcm[i];
+    const r = Math.sqrt(s / Math.max(1, i1 - i0));
+    rmsEnv[f] = r;
+    rmsSum += r;
+  }
+  const sorted = Float32Array.from(rmsEnv).sort();
+  const noiseFloor = sorted[Math.floor(nFrames * 0.18)] || rmsSum / nFrames * 0.25;
+  const p90 = sorted[Math.floor(nFrames * 0.9)] || 0.08;
+  const normDenom = Math.max(1e-4, p90 - noiseFloor);
+  const onsetFlux = new Float32Array(nFrames);
+  for (let f = 1; f < nFrames; f++) {
+    const delta = rmsEnv[f] - rmsEnv[f - 1] * 0.88;
+    const prevSilenceBoost = rmsEnv[f - 1] < noiseFloor * 1.85 && rmsEnv[f] > noiseFloor * 2.1 ? 0.35 : 0;
+    onsetFlux[f] = Math.max(0, delta / normDenom) + prevSilenceBoost;
+  }
+  const out = [];
+  let prevEnd = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const tk = tokens[i];
+    let s = Math.max(prevEnd, tk.start);
+    let e = Math.min(clipDurationSec, Math.max(s + 0.035, tk.end));
+    const nextStart = i + 1 < tokens.length ? Math.max(s + 0.04, tokens[i + 1].start) : clipDurationSec;
+    const cF = Math.round(s * 100);
+    const loF = Math.max(Math.ceil(prevEnd * 100), cF - 8);
+    const hiF = Math.min(nFrames - 1, Math.floor((e - 0.025) * 100), cF + 9);
+    let bestF = cF;
+    let bestScore = -1;
+    let avgFlux = 0;
+    let cnt = 0;
+    for (let f = loF; f <= hiF; f++) {
+      const distPen = 1 - 0.22 * (Math.abs(f - cF) / 9);
+      const sc = onsetFlux[f] * distPen;
+      avgFlux += onsetFlux[f];
+      cnt++;
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestF = f;
+      }
+    }
+    const snapped = bestScore > Math.max(0.12, avgFlux / Math.max(1, cnt) * 1.45);
+    if (snapped) {
+      const candS = bestF / 100;
+      if (candS >= prevEnd && candS < e - 0.025) {
+        s = candS;
+      }
+    }
+    const fStart = Math.max(0, Math.round(s * 100));
+    let fEnd = Math.min(nFrames - 1, Math.round(Math.min(nextStart, e) * 100));
+    let localPeak = 0;
+    for (let f = fStart; f <= fEnd; f++) if (rmsEnv[f] > localPeak) localPeak = rmsEnv[f];
+    const tailThr = Math.max(noiseFloor * 1.65, localPeak * 0.14);
+    const fMinKeep = Math.min(fEnd, fStart + 4);
+    while (fEnd > fMinKeep && rmsEnv[fEnd] < tailThr && Math.round(e * 100) - fEnd < 35) {
+      fEnd--;
+    }
+    const trimmedE = fEnd / 100;
+    if (trimmedE >= s + 0.035 && trimmedE <= e) {
+      e = trimmedE;
+    }
+    const alignConf = snapped && localPeak > noiseFloor * 2.2 ? Math.min(0.95, 0.87 + Math.min(0.08, bestScore * 0.12)) : localPeak > noiseFloor * 1.6 ? 0.84 : 0.72;
+    prevEnd = e;
+    out.push({
+      ...tk,
+      start: +s.toFixed(3),
+      end: +e.toFixed(3),
+      alignConf: +alignConf.toFixed(3)
+    });
+  }
+  return out;
+}
 function buildKaraokeLinesFromWhisperChunks(rawChunks, pcm, offsetSec = 0, clipDurationSec = 30, hintLang = "auto") {
   const cleanTokens = [];
   let prevEnd = 0;
@@ -4319,15 +6797,16 @@ function buildKaraokeLinesFromWhisperChunks(rawChunks, pcm, offsetSec = 0, clipD
     }
   }
   if (!cleanTokens.length) return [];
-  const dedupedTokens = [];
+  const dedupedRaw = [];
   for (const tk of cleanTokens) {
     const nCur = tk.text.toLowerCase().replace(/[^a-z0-9à-ÿ\u4e00-\u9fff]/g, "");
-    const dLen = dedupedTokens.length;
-    if (dLen >= 2 && nCur && nCur.length <= 12 && dedupedTokens[dLen - 1].text.toLowerCase().replace(/[^a-z0-9à-ÿ\u4e00-\u9fff]/g, "") === nCur && dedupedTokens[dLen - 2].text.toLowerCase().replace(/[^a-z0-9à-ÿ\u4e00-\u9fff]/g, "") === nCur && tk.start - dedupedTokens[dLen - 1].end < 0.35) {
+    const dLen = dedupedRaw.length;
+    if (dLen >= 2 && nCur && nCur.length <= 12 && dedupedRaw[dLen - 1].text.toLowerCase().replace(/[^a-z0-9à-ÿ\u4e00-\u9fff]/g, "") === nCur && dedupedRaw[dLen - 2].text.toLowerCase().replace(/[^a-z0-9à-ÿ\u4e00-\u9fff]/g, "") === nCur && tk.start - dedupedRaw[dLen - 1].end < 0.35) {
       continue;
     }
-    dedupedTokens.push(tk);
+    dedupedRaw.push(tk);
   }
+  const dedupedTokens = snapWordBoundariesToPcm16k(dedupedRaw, pcm, clipDurationSec);
   const isCjkLike = (t) => /^[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff]/.test(t);
   const groups = [];
   let curGroup = [];
@@ -4361,17 +6840,18 @@ function buildKaraokeLinesFromWhisperChunks(rawChunks, pcm, offsetSec = 0, clipD
     });
     lineText = lineText.trim();
     const avgRec = +(grp.reduce((a, x) => a + x.conf, 0) / grp.length).toFixed(3);
+    const avgAlign = +(grp.reduce((a, x) => a + x.alignConf, 0) / grp.length).toFixed(3);
     const langDetected = inferPrimaryScriptLang(lineText, hintLang);
     const words = grp.map((tk) => ({
       text: tk.text,
       start: +(tk.start + offsetSec).toFixed(3),
       end: +(Math.max(tk.start + 0.025, tk.end) + offsetSec).toFixed(3),
       recognitionConfidence: +tk.conf.toFixed(3),
-      alignmentConfidence: 0.87,
+      alignmentConfidence: +tk.alignConf.toFixed(3),
       audioClarity: +tk.clarity.toFixed(3),
       vocalOverlap: 0.12,
       speaker: "Lead",
-      flags: tk.conf < 0.72 ? ["uncertain_word"] : []
+      flags: tk.conf < 0.72 ? ["uncertain_word"] : tk.alignConf < 0.74 ? ["uncertain_boundary"] : []
     }));
     return {
       text: lineText,
@@ -4382,19 +6862,28 @@ function buildKaraokeLinesFromWhisperChunks(rawChunks, pcm, offsetSec = 0, clipD
       language: langDetected,
       speaker: "Lead",
       recognitionConfidence: avgRec,
-      alignmentConfidence: 0.87,
+      alignmentConfidence: avgAlign,
       isRepeatedChorus: false,
       backingText: "",
       unclear: false,
       isInstrumentalSection: false,
-      flags: avgRec < 0.72 ? ["uncertain_word"] : [],
+      flags: avgRec < 0.72 ? ["uncertain_word"] : avgAlign < 0.74 ? ["uncertain_boundary"] : [],
       validationNote: "",
       words
     };
   });
 }
 async function transcribeWithWhisper(params) {
-  const { audioBase64, separatedVocalBase64, lang = "auto", chunkStartSec = 0, chunkDurationSec = 30, onProgress } = params;
+  const {
+    audioBase64,
+    separatedVocalBase64,
+    lang = "auto",
+    chunkStartSec = 0,
+    chunkDurationSec = 30,
+    qualityConditions = {},
+    learnedGlossary,
+    onProgress
+  } = params;
   const offsetSec = Math.max(0, Number(chunkStartSec) || 0);
   onProgress?.({ stage: 2, event: "stage", payload: { label: "separation" } });
   let pcm = await isolateVocalsPcm16k(audioBase64, separatedVocalBase64, true);
@@ -4464,46 +6953,14 @@ async function transcribeWithWhisper(params) {
   }
   const rawText = String(output?.text || "").trim();
   const chunks = Array.isArray(output?.chunks) ? output.chunks : [];
-  const lines = buildKaraokeLinesFromWhisperChunks(chunks, pcm, offsetSec, clipDur, lang);
-  if (lines.length) {
-    const joinedAll = lines.map((l) => l.text).join("\n");
-    const effectiveOrthLang = lang === "auto" && containsHanzi(joinedAll) ? detectMandarinScript(joinedAll) : lang;
-    const orth = analyzeAndFixOrthography(lines.map((l) => l.text), effectiveOrthLang);
-    lines.forEach((ln, li) => {
-      const polished = orth.correctedLines[li];
-      if (!polished || polished === ln.text) return;
-      ln.text = polished;
-      const newToks = tokenizeLineText(polished);
-      if (newToks.length === ln.words.length) {
-        newToks.forEach((tk, wi) => {
-          ln.words[wi].text = tk;
-        });
-      } else if (newToks.length) {
-        const s0 = ln.start;
-        const e0 = Math.max(s0 + 0.08, ln.end);
-        const weights = newToks.map((tk) => Math.max(1, tk.length));
-        const tot = weights.reduce((a, b) => a + b, 0) || newToks.length;
-        let cur = s0;
-        ln.words = newToks.map((tk, wi) => {
-          const dur = weights[wi] / tot * (e0 - s0);
-          const ws = +cur.toFixed(3);
-          cur += dur;
-          const we = wi === newToks.length - 1 ? e0 : +Math.max(ws + 0.025, cur).toFixed(3);
-          return {
-            text: tk,
-            start: ws,
-            end: we,
-            recognitionConfidence: ln.recognitionConfidence,
-            alignmentConfidence: ln.alignmentConfidence,
-            audioClarity: 0.78,
-            vocalOverlap: 0.12,
-            speaker: ln.speaker || "Lead",
-            flags: []
-          };
-        });
-      }
-    });
-  }
+  const draftLines = buildKaraokeLinesFromWhisperChunks(chunks, pcm, offsetSec, clipDur, lang);
+  const postProcessed = postProcessTranscribedLines({
+    lines: draftLines,
+    langHint: lang,
+    qualityConditions,
+    learnedGlossary
+  });
+  const lines = postProcessed.lines;
   const previewLines = lines.map((l) => l.text).filter(Boolean);
   if (previewLines.length) {
     onProgress?.({
@@ -4512,22 +6969,18 @@ async function transcribeWithWhisper(params) {
       payload: { transcript: previewLines.join("\n"), previewLines, offsetSec }
     });
   }
-  const detectedLangSet = /* @__PURE__ */ new Set();
-  lines.forEach((l) => {
-    if (l.language && l.language !== "auto" && l.language !== "instrumental") detectedLangSet.add(l.language);
-  });
-  const primaryLang = detectedLangSet.size === 1 ? Array.from(detectedLangSet)[0] : detectedLangSet.size > 1 ? "multi" : lang !== "auto" ? lang : inferPrimaryScriptLang(rawText, "en");
   const isPureInst = lines.length === 0;
+  const primaryLang = postProcessed.primaryLanguage && postProcessed.primaryLanguage !== "auto" ? postProcessed.primaryLanguage : lang !== "auto" ? lang : inferPrimaryScriptLang(rawText, "en");
   return {
     success: true,
     audioType: isPureInst ? "instrumental" : "singing",
     language: isPureInst ? "instrumental" : primaryLang,
-    detectedLanguages: Array.from(detectedLangSet),
+    detectedLanguages: postProcessed.detectedLanguages,
     detectedSpeakers: isPureInst ? [] : ["Lead"],
     hasBackingVocals: false,
-    hasUnclearSections: false,
+    hasUnclearSections: postProcessed.reviewRequiredCount > 0,
     hasInstrumentalSections: isPureInst,
-    hasRepeatedChorus: false,
+    hasRepeatedChorus: lines.some((l) => l.isRepeatedChorus),
     isInstrumental: isPureInst,
     lines,
     rawTranscript: previewLines.join("\n") || rawText,
@@ -5400,7 +7853,7 @@ ${JSON.stringify(payloadForAi, null, 2)}`;
 
 // server.ts
 var __filename = fileURLToPath(import.meta.url);
-var __dirname = path9.dirname(__filename);
+var __dirname = path10.dirname(__filename);
 var app = express3();
 var portArgIndex = process.argv.indexOf("--port");
 var cliPort = portArgIndex !== -1 ? Number(process.argv[portArgIndex + 1]) : null;
@@ -5417,7 +7870,7 @@ var ai = process.env.GEMINI_API_KEY ? new GoogleGenAI3({
 app.use(express3.json({ limit: "35mb" }));
 app.use("/api", (req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-File-Name, X-Chunk-Index");
   if (req.method === "OPTIONS") {
     return res.status(204).end();
@@ -5426,6 +7879,7 @@ app.use("/api", (req, res, next) => {
 });
 app.use("/api/v1", createSyncEngineV1Router());
 app.use("/api/v2", createPipelineRouter());
+app.use("/api/skills", createSkillsRouter());
 function validateHttpsTarget(raw) {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -5441,6 +7895,50 @@ function validateHttpsTarget(raw) {
   } catch {
     return null;
   }
+}
+var MAX_AUDIO_BASE64_CHARS = 28e6;
+var MAX_ALIGN_LINES = 500;
+function normalizeBase64Audio(raw) {
+  if (typeof raw !== "string") return "";
+  let s = raw.trim();
+  if (!s) return "";
+  const dataPrefixMatch = s.match(/^data:[^;,]+;base64,(.+)$/i);
+  if (dataPrefixMatch) s = dataPrefixMatch[1].trim();
+  if (s.length > MAX_AUDIO_BASE64_CHARS) return "__TOO_LARGE__";
+  if (!/^[A-Za-z0-9+/=\s]+$/.test(s)) return "";
+  return s.replace(/\s+/g, "");
+}
+async function withApiTimeout(promise, timeoutMs, label) {
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`${label} exceeded ${timeoutMs}ms`);
+      err.code = "ETIMEDOUT";
+      reject(err);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+async function withTransientRetry(fn, maxRetries = 2) {
+  let lastErr;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const msg = String(err?.message || err || "").toLowerCase();
+      const code = Number(err?.code || err?.statusCode || 0);
+      const nonRetryable = code === 400 || code === 401 || code === 403 || code === 404 || msg.includes("billing") || msg.includes("free tier") || msg.includes("permission_denied") || msg.includes("api_key_invalid");
+      if (attempt >= maxRetries || nonRetryable) throw err;
+      const delayMs = 450 * Math.pow(2, attempt) + Math.floor(Math.random() * 180);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  throw lastErr;
 }
 app.get("/api/health", (_req, res) => {
   res.json({
@@ -5471,7 +7969,10 @@ app.get("/api/health", (_req, res) => {
       "/api/reanalyze-segment",
       "/api/qc-auto-perform",
       "/api/translate-lyrics",
-      "/api/bridge"
+      "/api/bridge",
+      "/api/skills",
+      "/api/skills/select",
+      "/api/skills/load-context"
     ]
   });
 });
@@ -5876,9 +8377,23 @@ app.post("/api/reconcile-lyrics", async (req, res) => {
   }
 });
 async function runVocalSyncPipeline(body, onProgress) {
-  const { audioBase64, separatedVocalBase64, lines, lang, vocalSegments, durationSec } = body || {};
-  if (!audioBase64 || !Array.isArray(lines) || !lines.length) {
-    return { success: false, reason: "missing_input" };
+  const { audioBase64: rawAudio, separatedVocalBase64: rawSep, lines: rawLinesInput, lang, vocalSegments, durationSec } = body || {};
+  const audioBase64 = normalizeBase64Audio(rawAudio);
+  if (audioBase64 === "__TOO_LARGE__") {
+    return { success: false, statusCode: 413, reason: "payload_too_large", message: "Audio payload exceeds limit" };
+  }
+  if (!audioBase64) {
+    return { success: false, statusCode: 400, reason: "missing_audio", message: "Missing or invalid audioBase64" };
+  }
+  const sepNorm = normalizeBase64Audio(rawSep);
+  const separatedVocalBase64 = sepNorm === "__TOO_LARGE__" ? "" : sepNorm;
+  const lines = Array.isArray(rawLinesInput) ? rawLinesInput.slice(0, MAX_ALIGN_LINES).map((l, idx) => ({
+    i: typeof l?.i === "number" ? l.i : typeof l?.index === "number" ? l.index : idx,
+    text: String(l?.text || "").slice(0, 600),
+    lockedStart: Number.isFinite(Number(l?.lockedStart)) ? Number(l.lockedStart) : void 0
+  })) : [];
+  if (!lines.length) {
+    return { success: false, statusCode: 400, reason: "missing_lines", message: "Missing lyric lines to align" };
   }
   const runWhisperAlignFallback = async (geminiErrReason) => {
     try {
@@ -6000,10 +8515,13 @@ async function runVocalSyncPipeline(body, onProgress) {
     const cleanSegs = Array.isArray(vocalSegments) ? vocalSegments.slice(0, 48).map((s) => `[${(Number(s?.start) || 0).toFixed(2)}..${(Number(s?.end) || 0).toFixed(2)}]`).join(", ") : "";
     const segHint = cleanSegs ? `
 Acoustic vocal activity windows (seconds): ${cleanSegs}.` : "";
+    const anchorHints = lines.filter((l) => typeof l.lockedStart === "number").map((l) => `#${l.i}@${l.lockedStart.toFixed(3)}s`).join(", ");
+    const anchorNote = anchorHints ? `
+Pre-calibrated user anchor hints (preserve closely unless clearly off): ${anchorHints}.` : "";
     const prompt = `You are a singing-aware forced-alignment phonetician and lyric validator executing Stages 4-6.
-Analyze BOTH the original mix reference${separatedVocalBase64 ? " AND the center-isolated vocal stem provided" : ""}. Language hint: ${lang || "auto"}.${segHint}
+Analyze BOTH the original mix reference${separatedVocalBase64 ? " AND the center-isolated vocal stem provided" : ""}. Language hint: ${lang || "auto"}.${segHint}${anchorNote}
 Ordered list of lyric lines to align:
-${JSON.stringify(lines, null, 2)}
+${JSON.stringify(lines.map((l) => ({ i: l.i, text: l.text })), null, 2)}
 
 CRITICAL SINGING-AWARE ALIGNMENT & VALIDATION RULES:
 - Distinguish actual SINGING performance (sustained vowels, vibrato, melisma, vocal onsets) from ordinary speech or musical beats.
@@ -6029,52 +8547,56 @@ CRITICAL SINGING-AWARE ALIGNMENT & VALIDATION RULES:
       });
     }
     contentParts.push({ text: prompt });
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: contentParts,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type3.OBJECT,
-          properties: {
-            alignments: {
-              type: Type3.ARRAY,
-              items: {
-                type: Type3.OBJECT,
-                properties: {
-                  index: { type: Type3.INTEGER },
-                  start: { type: Type3.NUMBER },
-                  end: { type: Type3.NUMBER },
-                  speaker: { type: Type3.STRING },
-                  recognitionConfidence: { type: Type3.NUMBER },
-                  alignmentConfidence: { type: Type3.NUMBER },
-                  flags: { type: Type3.ARRAY, items: { type: Type3.STRING } },
-                  validationNote: { type: Type3.STRING },
-                  words: {
-                    type: Type3.ARRAY,
-                    items: {
-                      type: Type3.OBJECT,
-                      properties: {
-                        text: { type: Type3.STRING },
-                        start: { type: Type3.NUMBER },
-                        end: { type: Type3.NUMBER },
-                        recognitionConfidence: { type: Type3.NUMBER },
-                        alignmentConfidence: { type: Type3.NUMBER },
-                        speaker: { type: Type3.STRING },
-                        flags: { type: Type3.ARRAY, items: { type: Type3.STRING } }
-                      },
-                      required: ["text", "start", "end"]
+    const response = await withApiTimeout(
+      ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: contentParts,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type3.OBJECT,
+            properties: {
+              alignments: {
+                type: Type3.ARRAY,
+                items: {
+                  type: Type3.OBJECT,
+                  properties: {
+                    index: { type: Type3.INTEGER },
+                    start: { type: Type3.NUMBER },
+                    end: { type: Type3.NUMBER },
+                    speaker: { type: Type3.STRING },
+                    recognitionConfidence: { type: Type3.NUMBER },
+                    alignmentConfidence: { type: Type3.NUMBER },
+                    flags: { type: Type3.ARRAY, items: { type: Type3.STRING } },
+                    validationNote: { type: Type3.STRING },
+                    words: {
+                      type: Type3.ARRAY,
+                      items: {
+                        type: Type3.OBJECT,
+                        properties: {
+                          text: { type: Type3.STRING },
+                          start: { type: Type3.NUMBER },
+                          end: { type: Type3.NUMBER },
+                          recognitionConfidence: { type: Type3.NUMBER },
+                          alignmentConfidence: { type: Type3.NUMBER },
+                          speaker: { type: Type3.STRING },
+                          flags: { type: Type3.ARRAY, items: { type: Type3.STRING } }
+                        },
+                        required: ["text", "start", "end"]
+                      }
                     }
-                  }
-                },
-                required: ["index", "start", "end"]
+                  },
+                  required: ["index", "start", "end"]
+                }
               }
-            }
-          },
-          required: ["alignments"]
+            },
+            required: ["alignments"]
+          }
         }
-      }
-    });
+      }),
+      55e3,
+      "gemini_align_vocals"
+    );
     const parsed = JSON.parse(response.text || "{}");
     const lineTimes = {};
     const wordTimes = {};
@@ -6107,6 +8629,10 @@ CRITICAL SINGING-AWARE ALIGNMENT & VALIDATION RULES:
           };
         }
       });
+    }
+    const nonInterludeLines = lines.filter((l) => !/^\[interlude/i.test(String(l.text || "").trim()));
+    if (nonInterludeLines.length >= 2 && Object.keys(lineTimes).length < Math.max(1, Math.floor(nonInterludeLines.length * 0.4))) {
+      return runWhisperAlignFallback("insufficient_gemini_coverage");
     }
     const preAudit = analyzeAndFixOrthography(lines.map((l) => String(l?.text || "")), String(lang || "auto"));
     const correctedLines = {};
@@ -6195,6 +8721,9 @@ CRITICAL SINGING-AWARE ALIGNMENT & VALIDATION RULES:
 app.post("/api/align-vocals", async (req, res) => {
   try {
     const result = await runVocalSyncPipeline(req.body);
+    if (result && !result.success && result.statusCode) {
+      return res.status(result.statusCode).json(result);
+    }
     return res.status(200).json(result);
   } catch (err) {
     return res.status(200).json({
@@ -6244,7 +8773,11 @@ function parseTranscriptLinesForRecovery(transcript, vocalSegments = [], chunkDu
   if (!rawLines.length) return [];
   const segs = Array.isArray(vocalSegments) && vocalSegments.length ? vocalSegments.filter((s) => Number.isFinite(Number(s?.start)) && Number.isFinite(Number(s?.end)) && Number(s.end) > Number(s.start)) : [];
   const totalSpan = Math.max(2, Number(chunkDurationSec) || 30);
+  const segSpanStart = segs.length ? Math.max(0, Number(segs[0].start) - offsetSec) : 0;
+  const segSpanEnd = segs.length ? Math.max(segSpanStart + 1.5, Number(segs[segs.length - 1].end) - offsetSec) : totalSpan;
+  const effectiveSpan = Math.max(2, segSpanEnd - segSpanStart);
   const out = [];
+  let prevEnd = 0;
   rawLines.forEach((lineText, i) => {
     let speaker = "Lead";
     let cleanText = lineText;
@@ -6253,9 +8786,19 @@ function parseTranscriptLinesForRecovery(transcript, vocalSegments = [], chunkDu
       speaker = spMatch[1].trim();
       cleanText = spMatch[2].trim();
     }
-    const seg = segs[i];
-    const startRel = seg ? Math.max(0, Number(seg.start) - offsetSec) : i / rawLines.length * totalSpan;
-    const endRel = seg ? Math.max(startRel + 0.35, Number(seg.end) - offsetSec) : Math.max(startRel + 0.5, (i + 1) / rawLines.length * totalSpan);
+    const useDirectSeg = segs.length > 0 && rawLines.length <= segs.length;
+    const seg = useDirectSeg ? segs[i] : null;
+    const propStart = segSpanStart + i / rawLines.length * effectiveSpan;
+    const propEnd = segSpanStart + (i + 1) / rawLines.length * effectiveSpan;
+    const startRel = Math.max(
+      prevEnd,
+      seg ? Math.max(0, Number(seg.start) - offsetSec) : propStart
+    );
+    const endRel = Math.max(
+      startRel + 0.35,
+      seg ? Math.max(startRel + 0.35, Number(seg.end) - offsetSec) : propEnd
+    );
+    prevEnd = endRel;
     out.push({
       text: cleanText,
       start: +startRel.toFixed(3),
@@ -6272,6 +8815,41 @@ function parseTranscriptLinesForRecovery(transcript, vocalSegments = [], chunkDu
   });
   return out;
 }
+function sanitizeLearnedGlossary(raw) {
+  if (!raw || typeof raw !== "object") return void 0;
+  const r = raw;
+  const cleanBucket = (arr) => {
+    if (!Array.isArray(arr)) return [];
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    for (const item of arr) {
+      const s = String(item || "").replace(/[\r\n\t<>]+/g, " ").trim().slice(0, 48);
+      if (s.length >= 2 && !seen.has(s)) {
+        seen.add(s);
+        out.push(s);
+        if (out.length >= 28) break;
+      }
+    }
+    return out;
+  };
+  const fr = cleanBucket(r.fr);
+  const zh = cleanBucket(r.zh);
+  const en = cleanBucket(r.en);
+  const custom = cleanBucket(r.custom);
+  if (!fr.length && !zh.length && !en.length && !custom.length) return void 0;
+  return { fr, zh, en, custom };
+}
+function formatLearnedGlossaryPrompt(glossary) {
+  if (!glossary) return "";
+  const parts = [];
+  if (glossary.fr?.length) parts.push(`French (${glossary.fr.join(", ")})`);
+  if (glossary.zh?.length) parts.push(`Chinese (${glossary.zh.join(", ")})`);
+  if (glossary.en?.length) parts.push(`English (${glossary.en.join(", ")})`);
+  if (glossary.custom?.length) parts.push(`Custom (${glossary.custom.join(", ")})`);
+  if (!parts.length) return "";
+  return `
+USER-LEARNED TRILINGUAL LEXICON (prefer these exact spellings/characters when acoustically matching): ${parts.join(" | ")}.`;
+}
 async function runWhisperFallbackPipeline(body, onProgress) {
   const {
     audioBase64,
@@ -6279,16 +8857,21 @@ async function runWhisperFallbackPipeline(body, onProgress) {
     lang,
     chunkStartSec,
     chunkDurationSec,
-    duration
+    duration,
+    qualityConditions,
+    learnedGlossary: rawGlossary
   } = body || {};
   const offsetSec = Math.max(0, Number(chunkStartSec) || 0);
   const winDur = Math.max(1, Number(chunkDurationSec) || Number(duration) || 30);
+  const learnedGlossary = sanitizeLearnedGlossary(rawGlossary);
   const wRes = await transcribeWithWhisper({
     audioBase64,
     separatedVocalBase64,
     lang: lang || "auto",
     chunkStartSec: offsetSec,
     chunkDurationSec: winDur,
+    qualityConditions: qualityConditions || {},
+    learnedGlossary,
     onProgress
   });
   onProgress?.({ stage: 4, event: "stage", payload: { label: "aligning" } });
@@ -6321,8 +8904,8 @@ async function runWhisperFallbackPipeline(body, onProgress) {
 }
 async function runSingingTranscriptionPipeline(body, onProgress) {
   const {
-    audioBase64,
-    separatedVocalBase64,
+    audioBase64: rawAudio,
+    separatedVocalBase64: rawSep,
     lang,
     audioFormat,
     duration,
@@ -6330,13 +8913,25 @@ async function runSingingTranscriptionPipeline(body, onProgress) {
     chunkStartSec,
     chunkDurationSec,
     preprocessingSummary,
-    vocalSegments
+    qualityConditions,
+    vocalSegments,
+    learnedGlossary: rawGlossary,
+    previousLinesTail
   } = body || {};
-  if (!audioBase64) {
-    return { success: false, reason: "no_audio" };
+  const audioBase64 = normalizeBase64Audio(rawAudio);
+  if (audioBase64 === "__TOO_LARGE__") {
+    return { success: false, statusCode: 413, reason: "payload_too_large", message: "Audio payload exceeds limit" };
   }
+  if (!audioBase64) {
+    return { success: false, statusCode: 400, reason: "missing_audio", message: "Missing or invalid audioBase64" };
+  }
+  const sepNorm = normalizeBase64Audio(rawSep);
+  const separatedVocalBase64 = sepNorm === "__TOO_LARGE__" ? "" : sepNorm;
+  const qCond = qualityConditions || preprocessingSummary?.qualityConditions || {};
+  const learnedGlossary = sanitizeLearnedGlossary(rawGlossary);
+  const cleanBody = { ...body, audioBase64, separatedVocalBase64, qualityConditions: qCond, learnedGlossary };
   if (!ai) {
-    return runWhisperFallbackPipeline(body, onProgress);
+    return runWhisperFallbackPipeline(cleanBody, onProgress);
   }
   const offsetSec = Math.max(0, Number(chunkStartSec) || 0);
   const winDur = Math.max(1, Number(chunkDurationSec) || Number(duration) || 30);
@@ -6344,11 +8939,22 @@ async function runSingingTranscriptionPipeline(body, onProgress) {
     start: +Math.max(0, (Number(s?.start) || 0) - offsetSec).toFixed(2),
     end: +Math.max(0.2, (Number(s?.end) || 0) - offsetSec).toFixed(2)
   })).filter((s) => s.end > s.start) : [];
+  const prevTailLines = Array.isArray(previousLinesTail) ? previousLinesTail.slice(-3).map((s) => String(s || "").trim()).filter(Boolean) : [];
+  const prevTailPrompt = prevTailLines.length ? `
+Continuation context (immediately preceding lines already captured \u2014 avoid duplicating unless genuinely repeated in the music): ${prevTailLines.join(" / ")}` : "";
+  const glossaryPrompt = formatLearnedGlossaryPrompt(learnedGlossary);
   onProgress?.({ stage: 3, event: "stage", payload: { label: "transcribing" } });
   let vocalTranscript = "";
   try {
     const segHint = cleanSegments.length ? `
 Detected acoustic vocal windows in this clip (relative seconds): ${cleanSegments.slice(0, 18).map((s) => `${s.start}-${s.end}`).join(", ")}.` : "";
+    const qNote = qCond?.isNoisy || qCond?.isReverberated || qCond?.hasOverlappingSingers || qCond?.isDistorted ? `
+Acoustic conditions: ${[
+      qCond.isNoisy ? "background_noise" : "",
+      qCond.isReverberated ? "heavy_reverb" : "",
+      qCond.hasOverlappingSingers ? "overlapping_harmonies" : "",
+      qCond.isDistorted ? "clipped_mix" : ""
+    ].filter(Boolean).join(", ")}.` : "";
     const transcribeParts = [
       {
         inlineData: {
@@ -6357,18 +8963,27 @@ Detected acoustic vocal windows in this clip (relative seconds): ${cleanSegments
         }
       },
       {
-        text: `Listen carefully to this audio recording as a specialized multilingual SINGING & SPEECH recognition model (format: ${audioFormat || "audio"}, original sample rate: ${sampleRate || "unknown"}Hz, window duration: ${winDur}s${separatedVocalBase64 ? ", vocal-enhanced stem provided" : ""}).${segHint}
-1. Process actual SINGING voices (sustained notes, vibrato, melisma, high belting, rap, spoken intros/outros) AND clear speech, NOT just casual conversation cadence.
-2. Output EVERY sung or spoken line verbatim on its own line in its exact original language & native script (English, French, Chinese Mandarin/Cantonese, Spanish, German, Japanese, Korean, Italian, Portuguese, etc.; hint: ${lang && lang !== "auto" && lang !== "multi" ? lang : "auto-detect multilingual & code-switching"}).
-3. NEVER translate lyrics during transcription. Preserve contractions, French accents, CJK characters, ad-libs, and ALL repeated choruses accurately.
-4. Keep line breaks matched to natural sung phrasing so each line is crisp and ready for karaoke synchronization.
-5. Mark pure non-vocal instrumental passages as [INSTRUMENTAL]. If a brief phrase is genuinely masked/inaudible, mark [UNCLEAR] instead of inventing words.`
+        text: `Listen carefully to this audio recording as a specialized multilingual SINGING, RAP & CLIP-PERFORMANCE speech recognition model (format: ${audioFormat || "audio"}, original sample rate: ${sampleRate || "unknown"}Hz, window duration: ${winDur}s${separatedVocalBase64 ? ", vocal-enhanced stem provided" : ""}).${segHint}${qNote}${glossaryPrompt}${prevTailPrompt}
+1. Process actual SINGING voices (sustained vowels, vibrato, melisma, high belting, rap) AND live clip dialogue / intros / outros seamlessly.
+2. Output EVERY sung or spoken phrase verbatim on its own line in its EXACT original language & native script \u2014 with highest mastery in **French (fr)**, **Chinese Simplified / Traditional (zh-Hans / zh-Hant)**, and **English (en)**, plus multilingual code-switching (hint: ${lang && lang !== "auto" && lang !== "multi" ? lang : "auto-detect multilingual & code-switching"}). NEVER translate lyrics.
+3. FRENCH PRECISION (fr): Keep all elisions & apostrophes (j'ai, j'\xE9tais, j'aurais, t'aime, qu'on, c'est, l'ombre, d'un, jusqu'\xE0, d'abord), mandatory accents & ligatures (\xE9, \xE8, \xEA, \xEB, \xE0, \xE2, \xE7, \xF9, \xFB, \xEE, \xEF, \xF4, \u0153), and resolve sung liaisons & homophones cleanly using sentence meaning (et/est, ces/ses/c'est/s'est, son/sont, on/ont, sans/s'en, o\xF9/ou).
+4. CHINESE PRECISION (\u7B80\u4F53\u4E2D\u6587 / \u7E41\u9AD4\u4E2D\u6587): Output pure continuous Hanzi with ZERO spaces between Chinese characters; resolve tonal & poetic homophones from lyric semantics (\u5728/\u518D, \u7684/\u5F97/\u5730, \u4ED6/\u5979/\u5B83, \u505A/\u4F5C, \u50CF/\u8C61, \u5FC3/\u661F, \u5DF2/\u4EE5, \u90A3/\u54EA, \u8C61/\u50CF); stay consistent in Simplified or Traditional.${lang === "zh-Hans" ? " Strictly output Simplified Chinese (\u7B80\u4F53\u4E2D\u6587)." : lang === "zh-Hant" ? " Strictly output Traditional Chinese (\u7E41\u9AD4\u4E2D\u6587)." : ""}
+5. ENGLISH PRECISION (en): Preserve natural singing contractions & reductions faithfully (I'm, don't, won't, 'cause, gonna, wanna, runnin') without inventing syllables during melismas.
+6. CODE-SWITCHING: Preserve seamless transitions between Chinese, French, and English within the same song or same phrase accurately.
+7. Mark pure non-vocal instrumental passages as [INSTRUMENTAL]. If a phrase is genuinely masked/inaudible, mark [UNCLEAR] instead of fabricating words.`
       }
     ];
-    const transcribeResp = await ai.models.generateContent({
-      model: "gemini-3.5-transcribe",
-      contents: transcribeParts
-    });
+    const transcribeResp = await withTransientRetry(
+      () => withApiTimeout(
+        ai.models.generateContent({
+          model: "gemini-3.5-transcribe",
+          contents: transcribeParts
+        }),
+        38e3,
+        "gemini_transcribe_vocals"
+      ),
+      1
+    );
     vocalTranscript = String(transcribeResp.text || "").trim();
     if (vocalTranscript) {
       const previewLines = vocalTranscript.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -6381,7 +8996,7 @@ Detected acoustic vocal windows in this clip (relative seconds): ${cleanSegments
   } catch (tErr) {
     const tMsg = tErr?.message || String(tErr || "");
     if (tMsg.includes("billing") || tMsg.includes("free tier") || errIsPermissionDenied(tErr)) {
-      return runWhisperFallbackPipeline(body, onProgress);
+      return runWhisperFallbackPipeline(cleanBody, onProgress);
     }
   }
   onProgress?.({ stage: 4, event: "stage", payload: { label: "aligning" } });
@@ -6389,25 +9004,28 @@ Detected acoustic vocal windows in this clip (relative seconds): ${cleanSegments
 Stage 1-2 acoustic map: sampleRate=${preprocessingSummary.sampleRate || sampleRate}Hz, silenceCount=${preprocessingSummary.silenceCount ?? 0}, vocalSegments=${preprocessingSummary.vocalPhraseCount ?? cleanSegments.length}, instrumentalGaps=${preprocessingSummary.instrumentalGapCount ?? 0}.` : "";
   const segAnchorText = cleanSegments.length ? `
 Acoustic vocal intervals (rel sec): ${cleanSegments.slice(0, 24).map((s) => `[${s.start}..${s.end}]`).join(", ")}.` : "";
-  const alignPrompt = `You are a singing-aware forced-alignment phonetician and lyric validator executing Stages 4-6.
+  const alignPrompt = `You are a multilingual singing-and-lip-sync forced-alignment phonetician executing Stages 4-6 for sub-25ms subtitle lock.
 Analyze the original mix${separatedVocalBase64 ? " AND center-vocal stem" : ""}.${vocalTranscript ? `
 
-Stage 3 verbatim singing transcript (verify and align accurately):
+Stage 3 verbatim singing/clip transcript (verify French/Chinese/English orthography, resolve homophones against audio, and align every token to exact vocal onset & mouth closure):
 ${vocalTranscript}
-` : ""}${stage1Hint}${segAnchorText}
-Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Output strict structured JSON:
+` : ""}${stage1Hint}${segAnchorText}${glossaryPrompt}${prevTailPrompt}
+Preserve timeline starting at 0.000s of this audio window (${winDur}s total). CRITICAL SYNC RULES:
+- Set "start" to the exact millisecond the singer/performer opens articulation (consonant plosive / vowel onset), NEVER early inside instrumental intro.
+- Set "end" to the exact millisecond vocal phonation releases / mouth closes \u2014 NEVER stretch "end" through trailing silence or instrumental breaks!
+Output strict structured JSON:
 1. "audioType": "singing" | "speech" | "instrumental" | "combination".
-2. "language": primary BCP-47 code ("en","fr","zh-Hans","zh-Hant","es","de","ja","ko","it","pt","multi", or "instrumental"). Hint: ${lang || "auto"}.
-3. "detectedLanguages": array of ALL distinct BCP-47 languages sung/spoken.
+2. "language": primary BCP-47 code ("fr","zh-Hans","zh-Hant","en","multi", or other BCP-47 / "instrumental"). Hint: ${lang || "auto"}.
+3. "detectedLanguages": array of ALL distinct BCP-47 languages sung/spoken in order of prevalence (e.g. ["fr","en"], ["zh-Hans","en"]).
 4. "detectedSpeakers": array of active performers (e.g. ["Lead"], ["Lead","Backing"]).
 5. "hasBackingVocals", "hasUnclearSections", "hasInstrumentalSections", "hasRepeatedChorus": booleans.
 6. "sections": ordered sections { "type", "label", "start", "end", "isRepeat" }.
 7. "missingVocalGaps": array of { "start", "end", "reason" } only when audible singing cannot be deciphered.
 8. "lines": chronological array covering EVERY sung line, speech phrase, or instrumental break:
-   - "text": Exact verbatim lyric in original script, "[INSTRUMENTAL]", or "[Unclear vocal]".
-   - "start" & "end": Exact vocal onset & release timestamps in seconds (3 decimals).
+   - "text": Exact verbatim lyric in original script (accurate French elisions/accents, continuous Hanzi with ZERO spaces, natural English contractions), "[INSTRUMENTAL]", or "[Unclear vocal]".
+   - "start" & "end": Exact vocal onset & mouth-closure release timestamps in seconds (3 decimals) aligned to real singing attacks & decay (never evenly guessed, never stretched across rests).
    - "section", "vocalType", "language", "speaker", "recognitionConfidence" (0..1), "alignmentConfidence" (0..1), "flags", "validationNote", "isRepeatedChorus", "backingText", "unclear".
-   - "words": aligned tokens (for Chinese output EVERY individual character as a token; for Japanese/Korean syllable/mora clusters): { "text", "start", "end", "recognitionConfidence", "alignmentConfidence", "speaker", "flags" }.
+   - "words": aligned tokens (for Chinese output EVERY individual Hanzi character as a token; for French/English preserve contractions like "j'ai" or "don't" cleanly): { "text", "start", "end", "recognitionConfidence", "alignmentConfidence", "speaker", "flags" }.
 9. "title" & "artist": only if clearly identified, else "".`;
   const alignContents = [
     {
@@ -6429,100 +9047,108 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
   let parsed = null;
   let usedStageARecovery = false;
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: alignContents,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type3.OBJECT,
-          properties: {
-            audioType: { type: Type3.STRING },
-            language: { type: Type3.STRING },
-            detectedLanguages: { type: Type3.ARRAY, items: { type: Type3.STRING } },
-            detectedSpeakers: { type: Type3.ARRAY, items: { type: Type3.STRING } },
-            hasBackingVocals: { type: Type3.BOOLEAN },
-            hasUnclearSections: { type: Type3.BOOLEAN },
-            hasInstrumentalSections: { type: Type3.BOOLEAN },
-            hasRepeatedChorus: { type: Type3.BOOLEAN },
-            title: { type: Type3.STRING },
-            artist: { type: Type3.STRING },
-            isInstrumental: { type: Type3.BOOLEAN },
-            missingVocalGaps: {
-              type: Type3.ARRAY,
-              items: {
-                type: Type3.OBJECT,
-                properties: {
-                  start: { type: Type3.NUMBER },
-                  end: { type: Type3.NUMBER },
-                  reason: { type: Type3.STRING }
-                },
-                required: ["start", "end"]
-              }
-            },
-            sections: {
-              type: Type3.ARRAY,
-              items: {
-                type: Type3.OBJECT,
-                properties: {
-                  type: { type: Type3.STRING },
-                  label: { type: Type3.STRING },
-                  start: { type: Type3.NUMBER },
-                  end: { type: Type3.NUMBER },
-                  isRepeat: { type: Type3.BOOLEAN }
-                },
-                required: ["type", "start", "end"]
-              }
-            },
-            lines: {
-              type: Type3.ARRAY,
-              items: {
-                type: Type3.OBJECT,
-                properties: {
-                  text: { type: Type3.STRING },
-                  start: { type: Type3.NUMBER },
-                  end: { type: Type3.NUMBER },
-                  section: { type: Type3.STRING },
-                  vocalType: { type: Type3.STRING },
-                  language: { type: Type3.STRING },
-                  speaker: { type: Type3.STRING },
-                  recognitionConfidence: { type: Type3.NUMBER },
-                  alignmentConfidence: { type: Type3.NUMBER },
-                  flags: { type: Type3.ARRAY, items: { type: Type3.STRING } },
-                  validationNote: { type: Type3.STRING },
-                  isRepeatedChorus: { type: Type3.BOOLEAN },
-                  backingText: { type: Type3.STRING },
-                  unclear: { type: Type3.BOOLEAN },
-                  words: {
-                    type: Type3.ARRAY,
-                    items: {
-                      type: Type3.OBJECT,
-                      properties: {
-                        text: { type: Type3.STRING },
-                        start: { type: Type3.NUMBER },
-                        end: { type: Type3.NUMBER },
-                        recognitionConfidence: { type: Type3.NUMBER },
-                        alignmentConfidence: { type: Type3.NUMBER },
-                        speaker: { type: Type3.STRING },
-                        flags: { type: Type3.ARRAY, items: { type: Type3.STRING } }
-                      },
-                      required: ["text", "start", "end"]
-                    }
+    const response = await withTransientRetry(
+      () => withApiTimeout(
+        ai.models.generateContent({
+          model: "gemini-4-hydrogen",
+          contents: alignContents,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type3.OBJECT,
+              properties: {
+                audioType: { type: Type3.STRING },
+                language: { type: Type3.STRING },
+                detectedLanguages: { type: Type3.ARRAY, items: { type: Type3.STRING } },
+                detectedSpeakers: { type: Type3.ARRAY, items: { type: Type3.STRING } },
+                hasBackingVocals: { type: Type3.BOOLEAN },
+                hasUnclearSections: { type: Type3.BOOLEAN },
+                hasInstrumentalSections: { type: Type3.BOOLEAN },
+                hasRepeatedChorus: { type: Type3.BOOLEAN },
+                title: { type: Type3.STRING },
+                artist: { type: Type3.STRING },
+                isInstrumental: { type: Type3.BOOLEAN },
+                missingVocalGaps: {
+                  type: Type3.ARRAY,
+                  items: {
+                    type: Type3.OBJECT,
+                    properties: {
+                      start: { type: Type3.NUMBER },
+                      end: { type: Type3.NUMBER },
+                      reason: { type: Type3.STRING }
+                    },
+                    required: ["start", "end"]
                   }
                 },
-                required: ["text", "start", "end", "words"]
-              }
+                sections: {
+                  type: Type3.ARRAY,
+                  items: {
+                    type: Type3.OBJECT,
+                    properties: {
+                      type: { type: Type3.STRING },
+                      label: { type: Type3.STRING },
+                      start: { type: Type3.NUMBER },
+                      end: { type: Type3.NUMBER },
+                      isRepeat: { type: Type3.BOOLEAN }
+                    },
+                    required: ["type", "start", "end"]
+                  }
+                },
+                lines: {
+                  type: Type3.ARRAY,
+                  items: {
+                    type: Type3.OBJECT,
+                    properties: {
+                      text: { type: Type3.STRING },
+                      start: { type: Type3.NUMBER },
+                      end: { type: Type3.NUMBER },
+                      section: { type: Type3.STRING },
+                      vocalType: { type: Type3.STRING },
+                      language: { type: Type3.STRING },
+                      speaker: { type: Type3.STRING },
+                      recognitionConfidence: { type: Type3.NUMBER },
+                      alignmentConfidence: { type: Type3.NUMBER },
+                      flags: { type: Type3.ARRAY, items: { type: Type3.STRING } },
+                      validationNote: { type: Type3.STRING },
+                      isRepeatedChorus: { type: Type3.BOOLEAN },
+                      backingText: { type: Type3.STRING },
+                      unclear: { type: Type3.BOOLEAN },
+                      words: {
+                        type: Type3.ARRAY,
+                        items: {
+                          type: Type3.OBJECT,
+                          properties: {
+                            text: { type: Type3.STRING },
+                            start: { type: Type3.NUMBER },
+                            end: { type: Type3.NUMBER },
+                            recognitionConfidence: { type: Type3.NUMBER },
+                            alignmentConfidence: { type: Type3.NUMBER },
+                            speaker: { type: Type3.STRING },
+                            flags: { type: Type3.ARRAY, items: { type: Type3.STRING } }
+                          },
+                          required: ["text", "start", "end"]
+                        }
+                      }
+                    },
+                    required: ["text", "start", "end", "words"]
+                  }
+                }
+              },
+              required: ["audioType", "language", "lines"]
             }
-          },
-          required: ["audioType", "language", "lines"]
-        }
-      }
-    });
+          }
+        }),
+        45e3,
+        "gemini_transcribe_align"
+      ),
+      1
+    );
     parsed = JSON.parse(response.text || "{}");
   } catch (alignErr) {
     const aMsg = alignErr?.message || String(alignErr || "");
     if (aMsg.includes("billing") || aMsg.includes("free tier") || errIsPermissionDenied(alignErr)) {
-      return runWhisperFallbackPipeline(body, onProgress);
+      return runWhisperFallbackPipeline(cleanBody, onProgress);
     }
     if (vocalTranscript) {
       const recovered = parseTranscriptLinesForRecovery(vocalTranscript, cleanSegments, winDur, offsetSec, lang);
@@ -6535,10 +9161,33 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
         };
       }
     }
-    if (!parsed) throw alignErr;
+    if (!parsed) {
+      return runWhisperFallbackPipeline(cleanBody, onProgress);
+    }
   }
-  const rawLines = Array.isArray(parsed?.lines) ? parsed.lines : [];
-  const lines = normalizeKaraokeLines(rawLines, offsetSec);
+  let rawLines = Array.isArray(parsed?.lines) ? parsed.lines : [];
+  if (!rawLines.length && !parsed?.isInstrumental) {
+    if (vocalTranscript) {
+      const recovered = parseTranscriptLinesForRecovery(vocalTranscript, cleanSegments, winDur, offsetSec, lang);
+      if (recovered.length) {
+        usedStageARecovery = true;
+        rawLines = recovered;
+      }
+    }
+    if (!rawLines.length) {
+      return runWhisperFallbackPipeline(cleanBody, onProgress);
+    }
+  }
+  const normalizedLines = normalizeKaraokeLines(rawLines, offsetSec);
+  const postRes = postProcessTranscribedLines({
+    lines: normalizedLines,
+    langHint: String(lang || "auto"),
+    declaredLanguage: String(parsed?.language || "auto"),
+    declaredLanguages: Array.isArray(parsed?.detectedLanguages) ? parsed.detectedLanguages : [],
+    qualityConditions: qCond,
+    learnedGlossary
+  });
+  const lines = postRes.lines;
   const missingVocalGaps = Array.isArray(parsed?.missingVocalGaps) ? parsed.missingVocalGaps.map((g) => ({
     start: +Math.max(0, (Number(g?.start) || 0) + offsetSec).toFixed(3),
     end: +Math.max(0.1, (Number(g?.end) || 0) + offsetSec).toFixed(3),
@@ -6551,7 +9200,7 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
     end: +Math.max(0.1, (Number(sec?.end) || 0) + offsetSec).toFixed(3),
     isRepeat: Boolean(sec?.isRepeat)
   })) : [];
-  const detectedLanguages = Array.isArray(parsed?.detectedLanguages) && parsed.detectedLanguages.length ? parsed.detectedLanguages.filter(Boolean) : parsed?.language && parsed.language !== "auto" && parsed.language !== "instrumental" ? [parsed.language] : [];
+  const detectedLanguages = postRes.detectedLanguages.length ? postRes.detectedLanguages : parsed?.language && parsed.language !== "auto" && parsed.language !== "instrumental" ? [parsed.language] : [];
   const speakerSet = new Set(Array.isArray(parsed?.detectedSpeakers) ? parsed.detectedSpeakers.filter(Boolean) : []);
   lines.forEach((ln) => {
     if (ln.speaker && ln.speaker !== "Instrumental") speakerSet.add(ln.speaker);
@@ -6560,15 +9209,16 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
     });
   });
   const validationSummary = summarizeValidation(lines, missingVocalGaps);
+  const effectivePrimaryLang = parsed?.isInstrumental ? "instrumental" : postRes.primaryLanguage && postRes.primaryLanguage !== "auto" ? postRes.primaryLanguage : parsed?.language || "auto";
   return {
     success: true,
     needsClientAcousticAlign: usedStageARecovery,
     audioType: String(parsed?.audioType || (parsed?.isInstrumental ? "instrumental" : "singing")).toLowerCase(),
-    language: parsed?.language || "auto",
+    language: effectivePrimaryLang,
     detectedLanguages,
     detectedSpeakers: Array.from(speakerSet),
     hasBackingVocals: Boolean(parsed?.hasBackingVocals || lines.some((l) => l.backingText || l.vocalType === "backing" || l.vocalType === "harmony" || l.vocalType === "overlapping")),
-    hasUnclearSections: Boolean(parsed?.hasUnclearSections || validationSummary.uncertainWords > 0 || lines.some((l) => l.unclear)),
+    hasUnclearSections: Boolean(parsed?.hasUnclearSections || postRes.reviewRequiredCount > 0 || validationSummary.uncertainWords > 0 || lines.some((l) => l.unclear)),
     hasInstrumentalSections: Boolean(parsed?.hasInstrumentalSections || parsed?.isInstrumental || lines.some((l) => l.isInstrumentalSection)),
     hasRepeatedChorus: Boolean(parsed?.hasRepeatedChorus || lines.some((l) => l.isRepeatedChorus) || sections.some((s) => s.isRepeat)),
     title: parsed?.title || "",
@@ -6576,6 +9226,11 @@ Preserve timeline starting at 0.000s of this audio window (${winDur}s total). Ou
     isInstrumental: Boolean(parsed?.isInstrumental || parsed?.audioType === "instrumental"),
     sections,
     validationSummary,
+    postProcessing: {
+      orthographyFixCount: postRes.orthographyFixCount,
+      filteredHallucinationCount: postRes.filteredHallucinationCount,
+      reviewRequiredCount: postRes.reviewRequiredCount
+    },
     pipelineModels: {
       separation: separatedVocalBase64 ? "client_mid_side_formant_stem" : "single_channel_formant_filter",
       transcription: vocalTranscript ? "gemini-3.5-transcribe" : "gemini-4-hydrogen",
@@ -6596,6 +9251,9 @@ data: ${JSON.stringify(data)}
 app.post("/api/transcribe-lyrics", async (req, res) => {
   try {
     const result = await runSingingTranscriptionPipeline(req.body);
+    if (result && !result.success && result.statusCode) {
+      return res.status(result.statusCode).json(result);
+    }
     return res.status(200).json(result);
   } catch (err) {
     const msg = err?.message || String(err || "");
@@ -6646,7 +9304,11 @@ app.post("/api/transcribe-lyrics/stream", async (req, res) => {
 });
 app.post("/api/transcribe-voice-clip", async (req, res) => {
   try {
-    const { audioBase64, lang } = req.body || {};
+    const { audioBase64: rawAudio, lang } = req.body || {};
+    const audioBase64 = normalizeBase64Audio(rawAudio);
+    if (audioBase64 === "__TOO_LARGE__") {
+      return res.status(413).json({ success: false, reason: "payload_too_large" });
+    }
     if (!audioBase64) {
       return res.status(400).json({ success: false, reason: "missing_audio" });
     }
@@ -6681,28 +9343,51 @@ app.post("/api/reanalyze-segment", async (req, res) => {
     endSec,
     existingWords,
     qualityConditions,
-    lang
+    lang,
+    segmentMapping
   } = req.body || {};
   if (!audioBase64) {
     return res.status(200).json({ success: false, reason: "missing_audio" });
   }
-  const offsetSec = Math.max(0, Number(startSec) || 0);
-  const segDur = Math.max(0.2, (Number(endSec) || offsetSec + 2) - offsetSec);
+  const hasSegMap = Boolean(
+    segmentMapping && typeof segmentMapping === "object" && validateAnalysisSegmentMapping(segmentMapping).length === 0
+  );
+  const validSegMap = hasSegMap ? segmentMapping : null;
+  const offsetSec = validSegMap ? validSegMap.original_start : Math.max(0, Number(startSec) || 0);
+  const segDur = validSegMap ? Math.max(0.2, validSegMap.analysis_end - validSegMap.analysis_start) : Math.max(0.2, (Number(endSec) || offsetSec + 2) - offsetSec);
+  const remapNormalizedLines = (rawLines) => {
+    const base = normalizeKaraokeLines(rawLines, 0);
+    if (!validSegMap) return normalizeKaraokeLines(rawLines, offsetSec);
+    const mapT = (t) => remapAnalysisTimestampToOriginal(validSegMap.analysis_start + Math.max(0, Number(t) || 0), validSegMap);
+    return base.map((ln) => ({
+      ...ln,
+      start: mapT(ln.start),
+      end: mapT(ln.end),
+      words: (ln.words || []).map((w) => ({
+        ...w,
+        start: mapT(w.start),
+        end: mapT(w.end),
+        phonemes: Array.isArray(w.phonemes) ? w.phonemes.map((ph) => ({ ...ph, start: mapT(ph.start), end: mapT(ph.end) })) : void 0,
+        chars: Array.isArray(w.chars) ? w.chars.map((ch) => ({ ...ch, start: mapT(ch.start), end: mapT(ch.end) })) : void 0
+      }))
+    }));
+  };
   const runWhisperReanalyzeFallback = async () => {
     try {
       const wRes = await transcribeWithWhisper({
         audioBase64,
         separatedVocalBase64,
         lang: lang || "auto",
-        chunkStartSec: offsetSec,
+        chunkStartSec: validSegMap ? 0 : offsetSec,
         chunkDurationSec: segDur
       });
-      const lines = normalizeKaraokeLines(wRes.lines, 0);
+      const lines = validSegMap ? remapNormalizedLines(wRes.lines) : normalizeKaraokeLines(wRes.lines, 0);
       return res.json({
         success: true,
         engine: wRes.engine,
         lines,
-        focusTranscript: wRes.rawTranscript
+        focusTranscript: wRes.rawTranscript,
+        ...validSegMap ? { segmentMapping: validSegMap } : {}
       });
     } catch (wErr) {
       return res.status(200).json({
@@ -6808,8 +9493,13 @@ Rules:
       }
     });
     const parsed = JSON.parse(alignResp.text || "{}");
-    const lines = normalizeKaraokeLines(Array.isArray(parsed.lines) ? parsed.lines : [], offsetSec);
-    return res.json({ success: true, lines, focusTranscript });
+    const lines = remapNormalizedLines(Array.isArray(parsed.lines) ? parsed.lines : []);
+    return res.json({
+      success: true,
+      lines,
+      focusTranscript,
+      ...validSegMap ? { segmentMapping: validSegMap } : {}
+    });
   } catch (err) {
     const msg = err?.message || String(err || "");
     const isBilling = msg.includes("billing") || msg.includes("free tier") || err?.status === "PERMISSION_DENIED" || err?.code === 403;
@@ -7244,10 +9934,21 @@ ${JSON.stringify(payloadLines)}`
 var GMP_SOLUTION_ID = "gmp_mcp_codeassist_v1_aistudio";
 var weatherCache = /* @__PURE__ */ new Map();
 var WEATHER_CACHE_TTL_MS = 5 * 60 * 1e3;
+function normalizeMapsKeyCandidate(v) {
+  const cleaned = String(v || "").replace(/^["']|["']$/g, "").trim();
+  if (!cleaned || cleaned.length < 20 || /^(MY_|YOUR_|PLACEHOLDER|REPLACE_ME|test|demo|0+$|8+$)/i.test(cleaned)) {
+    return "";
+  }
+  return cleaned;
+}
 function getMapsApiKey() {
-  const raw = (process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.MAPS_API_KEY || "").replace(/^["']|["']$/g, "").trim();
-  if (!raw || /^(MY_|YOUR_|PLACEHOLDER|REPLACE_ME)/i.test(raw)) return "";
-  return raw;
+  const candidates = [
+    process.env.VITE_GOOGLE_MAPS_API_KEY,
+    process.env.GOOGLE_MAPS_API_KEY,
+    process.env.MAPS_API_KEY
+  ].map(normalizeMapsKeyCandidate).filter(Boolean);
+  const validGoogleKey = candidates.find((k) => /^AIza[0-9A-Za-z_-]{20,}$/.test(k));
+  return validGoogleKey || candidates[0] || "";
 }
 function isGmpQuotaError(status, body) {
   if (status === 429) return true;
@@ -7324,6 +10025,9 @@ function extractLocationSummary(geoData, lat, lng) {
       neighborhood: "",
       region: "",
       country: "",
+      placeId: "",
+      plusCode: "",
+      viewport: null,
       formattedAddress: `${lat.toFixed(4)}, ${lng.toFixed(4)}`
     };
   }
@@ -7347,12 +10051,22 @@ function extractLocationSummary(geoData, lat, lng) {
   const shortParts = [neighborhood && neighborhood !== locality ? neighborhood : "", locality || region || country].filter(Boolean);
   const shortName = shortParts.length ? shortParts.join(" \xB7 ") : results[0]?.formattedAddress || `${lat.toFixed(3)}, ${lng.toFixed(3)}`;
   const formattedAddress = String(results[0]?.formattedAddress || shortName);
+  const rawVp = results[0]?.viewport || null;
+  const viewport = rawVp?.low && rawVp?.high ? {
+    south: Number(rawVp.low.latitude),
+    west: Number(rawVp.low.longitude),
+    north: Number(rawVp.high.latitude),
+    east: Number(rawVp.high.longitude)
+  } : null;
   return {
     shortName,
     locality: locality || region || "",
     neighborhood,
     region,
     country,
+    placeId: String(results[0]?.placeId || ""),
+    plusCode: String(geoData?.plusCode?.globalCode || results[0]?.plusCode?.globalCode || ""),
+    viewport,
     formattedAddress
   };
 }
@@ -7452,9 +10166,12 @@ async function fetchOpenMeteoWeatherAndForecast(lat, lng, lang) {
     url.searchParams.set("longitude", String(lng));
     url.searchParams.set(
       "current",
-      "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,dew_point_2m,precipitation_probability"
+      "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,dew_point_2m,precipitation_probability,surface_pressure,visibility"
     );
-    url.searchParams.set("hourly", "uv_index,precipitation_probability");
+    url.searchParams.set(
+      "hourly",
+      "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,weather_code,wind_speed_10m,uv_index,is_day"
+    );
     url.searchParams.set(
       "daily",
       "weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,uv_index_max,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,relative_humidity_2m_mean"
@@ -7463,9 +10180,14 @@ async function fetchOpenMeteoWeatherAndForecast(lat, lng, lang) {
     url.searchParams.set("timezone", "auto");
     url.searchParams.set("forecast_days", "7");
     const resp = await fetch(url.toString(), { signal: AbortSignal.timeout(7e3) });
-    if (!resp.ok) return { current: null, forecastDays: [] };
+    if (!resp.ok) return { current: null, forecastDays: [], forecastHours: [], elevationM: null, timeZone: null };
     const om = await resp.json();
     const curRaw = om?.current || null;
+    const elevationM = Number.isFinite(Number(om?.elevation)) ? Math.round(Number(om.elevation)) : null;
+    const timeZone = om?.timezone ? {
+      id: String(om.timezone),
+      utcOffsetSeconds: Number.isFinite(Number(om?.utc_offset_seconds)) ? Number(om.utc_offset_seconds) : 0
+    } : null;
     let current = null;
     if (curRaw && curRaw.temperature_2m != null) {
       const isDay = curRaw.is_day !== 0;
@@ -7486,6 +10208,8 @@ async function fetchOpenMeteoWeatherAndForecast(lat, lng, lang) {
       const humVal = Number(curRaw.relative_humidity_2m);
       const feelsVal = Number(curRaw.apparent_temperature);
       const cloudVal = Number(curRaw.cloud_cover);
+      const pressVal = Number(curRaw.surface_pressure);
+      const visM = Number(curRaw.visibility);
       current = {
         currentTime: curRaw.time || (/* @__PURE__ */ new Date()).toISOString(),
         source: "open-meteo",
@@ -7500,6 +10224,8 @@ async function fetchOpenMeteoWeatherAndForecast(lat, lng, lang) {
         dewPoint: Number.isFinite(dewVal) ? { degrees: dewVal, unit: "CELSIUS" } : void 0,
         relativeHumidity: Number.isFinite(humVal) ? humVal : void 0,
         uvIndex: Number.isFinite(uvVal) ? uvVal : void 0,
+        airPressure: Number.isFinite(pressVal) ? { meanSeaLevelMillibars: +pressVal.toFixed(1) } : void 0,
+        visibility: Number.isFinite(visM) ? { distance: +(visM / 1e3).toFixed(1), unit: "KILOMETERS" } : void 0,
         precipitation: Number.isFinite(rainProb) ? { probability: { percent: rainProb, type: "RAIN" } } : void 0,
         wind: {
           direction: {
@@ -7512,6 +10238,38 @@ async function fetchOpenMeteoWeatherAndForecast(lat, lng, lang) {
         cloudCover: Number.isFinite(cloudVal) ? cloudVal : void 0
       };
     }
+    const hourly = om?.hourly || {};
+    const hTimes = Array.isArray(hourly.time) ? hourly.time : [];
+    const curHourPrefix = String(curRaw?.time || "").slice(0, 13);
+    let hStart = curHourPrefix ? hTimes.findIndex((t) => String(t).startsWith(curHourPrefix)) : 0;
+    if (hStart < 0) hStart = 0;
+    const forecastHours = hTimes.slice(hStart, hStart + 24).map((isoTime) => {
+      const i = hTimes.indexOf(isoTime);
+      const [datePart, timePart = "00:00"] = String(isoTime).split("T");
+      const [year, month, day] = datePart.split("-").map(Number);
+      const [hours] = timePart.split(":").map(Number);
+      const isDay = hourly.is_day?.[i] !== 0;
+      const hCond = wmoToConditionType(Number(hourly.weather_code?.[i] ?? 2), isDay);
+      return {
+        source: "open-meteo",
+        displayDateTime: { year, month, day, hours },
+        isDaytime: isDay,
+        weatherCondition: {
+          type: hCond.type,
+          description: { text: isFr ? hCond.descFr : hCond.descEn, languageCode: lang }
+        },
+        temperature: hourly.temperature_2m?.[i] != null ? { degrees: Number(hourly.temperature_2m[i]), unit: "CELSIUS" } : void 0,
+        feelsLikeTemperature: hourly.apparent_temperature?.[i] != null ? { degrees: Number(hourly.apparent_temperature[i]), unit: "CELSIUS" } : void 0,
+        relativeHumidity: hourly.relative_humidity_2m?.[i] != null ? Math.round(Number(hourly.relative_humidity_2m[i])) : void 0,
+        uvIndex: hourly.uv_index?.[i] != null ? Math.round(Number(hourly.uv_index[i])) : void 0,
+        precipitation: {
+          probability: { percent: hourly.precipitation_probability?.[i] != null ? Math.round(Number(hourly.precipitation_probability[i])) : 0, type: "RAIN" }
+        },
+        wind: {
+          speed: { value: hourly.wind_speed_10m?.[i] != null ? Number(hourly.wind_speed_10m[i]) : 0, unit: "KILOMETERS_PER_HOUR" }
+        }
+      };
+    });
     const daily = om?.daily || {};
     const dDates = Array.isArray(daily.time) ? daily.time : [];
     const forecastDays = dDates.slice(0, 7).map((isoDate, i) => {
@@ -7549,9 +10307,9 @@ async function fetchOpenMeteoWeatherAndForecast(lat, lng, lang) {
         }
       };
     });
-    return { current, forecastDays };
+    return { current, forecastDays, forecastHours, elevationM, timeZone };
   } catch {
-    return { current: null, forecastDays: [] };
+    return { current: null, forecastDays: [], forecastHours: [], elevationM: null, timeZone: null };
   }
 }
 async function fetchOpenMeteoAtmosphericFallback(lat, lng, lang) {
@@ -7704,6 +10462,15 @@ app.get("/api/weather/locate", async (req, res) => {
     country: "France"
   });
 });
+app.get("/api/maps/config", (_req, res) => {
+  const apiKey = getMapsApiKey();
+  return res.json({
+    enabled: Boolean(apiKey),
+    apiKey,
+    attributionId: GMP_SOLUTION_ID,
+    mapId: "DEMO_MAP_ID"
+  });
+});
 app.get("/api/weather", async (req, res) => {
   const lat = Number(req.query.lat);
   const lng = Number(req.query.lng);
@@ -7711,7 +10478,7 @@ app.get("/api/weather", async (req, res) => {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
     return res.status(400).json({ success: false, reason: "invalid_coordinates" });
   }
-  const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)},${lang}`;
+  const cacheKey = `${lat.toFixed(3)},${lng.toFixed(3)},${lang}`;
   const cached = weatherCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return res.json({ ...cached.payload, cached: true });
@@ -7719,14 +10486,21 @@ app.get("/api/weather", async (req, res) => {
   const mapsKey = getMapsApiKey();
   let cur = null;
   let forecastDays = [];
+  let forecastHours = [];
+  let alerts = [];
   let aqi = null;
   let pollen = null;
+  let elevationM = null;
+  let timeZone = null;
   let location = {
     shortName: "",
     locality: "",
     neighborhood: "",
     region: "",
     country: "",
+    placeId: "",
+    plusCode: "",
+    viewport: null,
     formattedAddress: `${lat.toFixed(4)}, ${lng.toFixed(4)}`
   };
   let quotaExceeded = false;
@@ -7744,6 +10518,18 @@ app.get("/api/weather", async (req, res) => {
       daysUrl.searchParams.set("days", "7");
       daysUrl.searchParams.set("pageSize", "7");
       daysUrl.searchParams.set("unitsSystem", "METRIC");
+      const hoursUrl = new URL("https://weather.googleapis.com/v1/forecast/hours:lookup");
+      hoursUrl.searchParams.set("key", mapsKey);
+      hoursUrl.searchParams.set("location.latitude", String(lat));
+      hoursUrl.searchParams.set("location.longitude", String(lng));
+      hoursUrl.searchParams.set("hours", "24");
+      hoursUrl.searchParams.set("pageSize", "24");
+      hoursUrl.searchParams.set("unitsSystem", "METRIC");
+      const alertsUrl = new URL("https://weather.googleapis.com/v1/publicAlerts:lookup");
+      alertsUrl.searchParams.set("key", mapsKey);
+      alertsUrl.searchParams.set("location.latitude", String(lat));
+      alertsUrl.searchParams.set("location.longitude", String(lng));
+      alertsUrl.searchParams.set("languageCode", lang);
       const aqiUrl = `https://airquality.googleapis.com/v1/currentConditions:lookup?key=${encodeURIComponent(mapsKey)}`;
       const pollenUrl = new URL("https://pollen.googleapis.com/v1/forecast:lookup");
       pollenUrl.searchParams.set("key", mapsKey);
@@ -7756,9 +10542,19 @@ app.get("/api/weather", async (req, res) => {
       geoUrl.searchParams.set("location.latitude", String(lat));
       geoUrl.searchParams.set("location.longitude", String(lng));
       geoUrl.searchParams.set("languageCode", lang);
-      const [curRes, daysRes, aqiRes, pollenRes, geoRes] = await Promise.all([
+      const tzUrl = new URL("https://maps.googleapis.com/maps/api/timezone/json");
+      tzUrl.searchParams.set("location", `${lat},${lng}`);
+      tzUrl.searchParams.set("timestamp", String(Math.floor(Date.now() / 1e3)));
+      tzUrl.searchParams.set("language", lang);
+      tzUrl.searchParams.set("key", mapsKey);
+      const elevUrl = new URL("https://maps.googleapis.com/maps/api/elevation/json");
+      elevUrl.searchParams.set("locations", `${lat},${lng}`);
+      elevUrl.searchParams.set("key", mapsKey);
+      const [curRes, daysRes, hoursRes, alertsRes, aqiRes, pollenRes, geoRes, tzRes, elevRes] = await Promise.all([
         fetchJsonWithGmp(curUrl.toString()),
         fetchJsonWithGmp(daysUrl.toString()),
+        fetchJsonWithGmp(hoursUrl.toString()),
+        fetchJsonWithGmp(alertsUrl.toString()),
         fetchJsonWithGmp(aqiUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -7779,12 +10575,14 @@ app.get("/api/weather", async (req, res) => {
           headers: {
             "Content-Type": "application/json",
             "X-Goog-Api-Key": mapsKey,
-            "X-Goog-FieldMask": "results.placeId,results.formattedAddress,results.addressComponents,results.types,plusCode"
+            "X-Goog-FieldMask": "results.placeId,results.formattedAddress,results.addressComponents,results.types,results.viewport,plusCode"
           }
-        })
+        }),
+        fetchJsonWithGmp(tzUrl.toString()),
+        fetchJsonWithGmp(elevUrl.toString())
       ]);
       quotaExceeded = Boolean(
-        curRes.quotaExceeded || daysRes.quotaExceeded || aqiRes.quotaExceeded || pollenRes.quotaExceeded || geoRes.quotaExceeded
+        curRes.quotaExceeded || daysRes.quotaExceeded || hoursRes.quotaExceeded || alertsRes.quotaExceeded || aqiRes.quotaExceeded || pollenRes.quotaExceeded || geoRes.quotaExceeded || tzRes.quotaExceeded || elevRes.quotaExceeded
       );
       if (curRes.ok && curRes.data) cur = curRes.data;
       if (daysRes.ok && Array.isArray(daysRes.data?.forecastDays)) {
@@ -7797,6 +10595,43 @@ app.get("/api/weather", async (req, res) => {
             forecastDays = forecastDays.concat(p2Res.data.forecastDays).slice(0, 7);
           }
         }
+      }
+      if (hoursRes.ok && Array.isArray(hoursRes.data?.forecastHours)) {
+        forecastHours = hoursRes.data.forecastHours.slice(0, 24);
+      }
+      if (alertsRes.ok && Array.isArray(alertsRes.data?.weatherAlerts)) {
+        alerts = alertsRes.data.weatherAlerts.map((al) => ({
+          alertId: String(al.alertId || ""),
+          title: String(al.alertTitle?.text || al.eventType || ""),
+          eventType: String(al.eventType || ""),
+          areaName: String(al.areaName || ""),
+          severity: String(al.severity || "UNKNOWN"),
+          certainty: String(al.certainty || ""),
+          urgency: String(al.urgency || ""),
+          description: String(al.description || ""),
+          instruction: Array.isArray(al.instruction) ? al.instruction : [],
+          startTime: al.startTime || null,
+          expirationTime: al.expirationTime || null,
+          dataSource: al.dataSource ? {
+            publisher: String(al.dataSource.publisher || ""),
+            name: String(al.dataSource.name || al.dataSource.publisher || "Official Weather Authority"),
+            authorityUri: String(al.dataSource.authorityUri || "")
+          } : null
+        }));
+      }
+      if (tzRes.ok && tzRes.data?.status === "OK" && tzRes.data?.timeZoneId) {
+        const rawOff = Number(tzRes.data.rawOffset || 0);
+        const dstOff = Number(tzRes.data.dstOffset || 0);
+        timeZone = {
+          id: String(tzRes.data.timeZoneId),
+          name: String(tzRes.data.timeZoneName || ""),
+          rawOffset: rawOff,
+          dstOffset: dstOff,
+          utcOffsetSeconds: rawOff + dstOff
+        };
+      }
+      if (elevRes.ok && elevRes.data?.status === "OK" && Array.isArray(elevRes.data?.results) && elevRes.data.results[0]?.elevation != null) {
+        elevationM = Math.round(Number(elevRes.data.results[0].elevation));
       }
       let finalAqiRes = aqiRes;
       if (!finalAqiRes.ok && !finalAqiRes.quotaExceeded && finalAqiRes.status === 400 && curRes.ok) {
@@ -7815,19 +10650,25 @@ app.get("/api/weather", async (req, res) => {
         location = extractLocationSummary(geoRes.data, lat, lng);
       }
     }
-    const needsWx = !cur || !forecastDays.length;
+    const needsWx = !cur || !forecastDays.length || !forecastHours.length || elevationM == null || !timeZone;
     const needsAtmo = !aqi || !pollen;
     const needsGeo = !location.shortName;
     const [omWx, omAtmo, fbGeo] = await Promise.all([
-      needsWx ? fetchOpenMeteoWeatherAndForecast(lat, lng, lang) : Promise.resolve({ current: null, forecastDays: [] }),
+      needsWx ? fetchOpenMeteoWeatherAndForecast(lat, lng, lang) : Promise.resolve({ current: null, forecastDays: [], forecastHours: [], elevationM: null, timeZone: null }),
       needsAtmo ? fetchOpenMeteoAtmosphericFallback(lat, lng, lang) : Promise.resolve({ aqi: null, pollen: null }),
       needsGeo ? reverseGeocodeFallback(lat, lng, lang) : Promise.resolve(null)
     ]);
     if (!cur && omWx.current) cur = omWx.current;
     if (!forecastDays.length && omWx.forecastDays.length) forecastDays = omWx.forecastDays;
+    if (!forecastHours.length && omWx.forecastHours.length) forecastHours = omWx.forecastHours;
+    if (elevationM == null && omWx.elevationM != null) elevationM = omWx.elevationM;
+    if (!timeZone && omWx.timeZone) timeZone = omWx.timeZone;
+    if (!timeZone && cur?.timeZone?.id) {
+      timeZone = { id: String(cur.timeZone.id) };
+    }
     if (!aqi && omAtmo.aqi) aqi = omAtmo.aqi;
     if (!pollen && omAtmo.pollen) pollen = omAtmo.pollen;
-    if (!location.shortName && fbGeo) location = fbGeo;
+    if (!location.shortName && fbGeo) location = { ...location, ...fbGeo };
     if (!cur && !forecastDays.length && !aqi) {
       return res.status(quotaExceeded ? 429 : 200).json({
         success: false,
@@ -7835,14 +10676,38 @@ app.get("/api/weather", async (req, res) => {
         reason: quotaExceeded ? "quota_exceeded" : "weather_unavailable"
       });
     }
+    const absLat = Math.abs(lat);
+    const isFr = !String(lang).toLowerCase().startsWith("en");
+    let climateZone = isFr ? "Climat temp\xE9r\xE9" : "Temperate climate";
+    if (absLat < 23.5) climateZone = isFr ? "Zone tropicale" : "Tropical climate";
+    else if (absLat < 35) climateZone = isFr ? "Zone subtropicale" : "Subtropical climate";
+    else if (absLat >= 60) climateZone = isFr ? "Zone subarctique / polaire" : "Subarctic climate";
+    if (elevationM != null && elevationM >= 1500) {
+      climateZone = isFr ? `Climat de montagne (${elevationM} m)` : `Alpine / Mountain (${elevationM} m)`;
+    } else if (elevationM != null && elevationM >= 600) {
+      climateZone = `${climateZone} \xB7 ${elevationM} m`;
+    }
+    const pressureMb = cur?.airPressure?.meanSeaLevelMillibars != null ? Number(cur.airPressure.meanSeaLevelMillibars) : null;
+    const visibilityKm = cur?.visibility?.distance != null ? Number(cur.visibility.distance) : null;
+    const dewPointC = cur?.dewPoint?.degrees != null ? Number(cur.dewPoint.degrees) : null;
     const payload = {
       success: true,
       quotaExceeded,
       fetchedAt: (/* @__PURE__ */ new Date()).toISOString(),
       coordinates: { lat: +lat.toFixed(5), lng: +lng.toFixed(5) },
+      elevationM,
+      timeZone,
+      climateInsights: {
+        climateZone,
+        pressureMb,
+        visibilityKm,
+        dewPointC
+      },
       location,
       current: cur,
+      forecastHours,
       forecastDays,
+      alerts,
       airQuality: aqi,
       pollen
     };
@@ -7879,7 +10744,7 @@ app.get("/api/weather/search", async (req, res) => {
         headers: {
           "Content-Type": "application/json",
           "X-Goog-Api-Key": mapsKey,
-          "X-Goog-FieldMask": "results.placeId,results.location,results.formattedAddress,results.addressComponents"
+          "X-Goog-FieldMask": "results.placeId,results.location,results.formattedAddress,results.addressComponents,results.viewport"
         }
       });
       if (geoRes.quotaExceeded) quotaExceeded = true;
@@ -7891,6 +10756,7 @@ app.get("/api/weather/search", async (req, res) => {
           quotaExceeded,
           lat: first.location.latitude,
           lng: first.location.longitude,
+          viewport: summary.viewport,
           location: summary
         });
       }
@@ -7939,28 +10805,31 @@ app.get("/", (req, res) => {
   if (lang && editions.includes(lang)) {
     return res.redirect(`/${lang}/`);
   }
-  res.sendFile(path9.join(__dirname, "index.html"));
+  res.sendFile(path10.join(__dirname, "index.html"));
 });
 app.get(["/studio", "/studio/"], (req, res) => {
   if (!req.path.endsWith("/")) {
     return res.redirect(301, "/studio/");
   }
-  res.sendFile(path9.join(__dirname, "studio", "index.html"));
+  res.sendFile(path10.join(__dirname, "studio", "index.html"));
 });
 for (const ed of editions) {
   app.get([`/${ed}`, `/${ed}/`], (req, res) => {
     if (!req.path.endsWith("/")) {
       return res.redirect(301, `/${ed}/`);
     }
-    res.sendFile(path9.join(__dirname, ed, "index.html"));
+    res.sendFile(path10.join(__dirname, ed, "index.html"));
   });
 }
+app.use("/api", (_req, res) => {
+  res.status(404).json({ success: false, detail: "api_endpoint_not_found" });
+});
 app.use(express3.static(__dirname, {
   extensions: ["html"],
   index: false
 }));
 app.use((req, res) => {
-  res.sendFile(path9.join(__dirname, "fr", "index.html"));
+  res.sendFile(path10.join(__dirname, "fr", "index.html"));
 });
 app.listen(PORT, HOST, () => {
   console.log(`Alexura server running at http://${HOST}:${PORT}`);

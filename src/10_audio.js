@@ -528,7 +528,8 @@ J.alignWordsAcoustic = (analysis, text, tStart, tEnd, lang, speaker = 'Lead', re
   }
   localVals.sort((a, b) => a - b);
   const p20 = localVals[Math.floor(localVals.length * 0.2)] || 1e-4;
-  const silenceThr = Math.max(p20 * 1.35, maxE * 0.16, 1e-4);
+  // Cap threshold strictly below vocal sustain plateau so compressed/loud choruses aren't clipped
+  const silenceThr = Math.min(maxE * 0.38, Math.max(p20 * 1.25, maxE * 0.14, 1e-4));
 
   let activeStartF = fStart;
   let activeEndF = fEnd;
@@ -912,6 +913,24 @@ J.alignLinesToVocals = (analysis, lines) => {
   return lineTimes;
 };
 
+/* Sub-frame parabolic vertex interpolation around discrete 100Hz peak (~2-3ms precision) */
+J.refinePeakParabolic100 = (arr, frameIdx, rate = 100) => {
+  const f = Math.max(0, Math.min((arr && arr.length ? arr.length - 1 : 0), frameIdx | 0));
+  const fr = Number(rate) > 0 ? Number(rate) : 100;
+  if (!arr || arr.length < 3 || f <= 0 || f >= arr.length - 1) return +(f / fr).toFixed(3);
+  const y0 = Number(arr[f - 1]) || 0;
+  const y1 = Number(arr[f]) || 0;
+  const y2 = Number(arr[f + 1]) || 0;
+  let delta = 0;
+  if (y1 >= y0 && y1 >= y2) {
+    const denom = y0 - 2 * y1 + y2;
+    if (Math.abs(denom) > 1e-6) {
+      delta = J.clamp(0.5 * (y0 - y2) / denom, -0.48, 0.48);
+    }
+  }
+  return +Math.max(0, (f + delta) / fr).toFixed(3);
+};
+
 /* Find nearest genuine vocal/consonant attack transient around targetTime (±radiusSec)
    Used by Tap Studio Adaptive Latency Calibration, Vocal Coordination Radar, and live micro-snapping. */
 J.estimateVocalAttackNear = (analysis, targetTime, radiusSec = 0.22, minBound = 0, maxBound = Infinity) => {
@@ -945,7 +964,8 @@ J.estimateVocalAttackNear = (analysis, targetTime, radiusSec = 0.22, minBound = 
     if (score > bestScore) { bestScore = score; bestF = f; }
   }
   if (bestF >= 0 && att[bestF] > 0.025 && bestScore > 0.032) {
-    const atkT = +Math.max(minBound, Math.min(maxBound, bestF / fr)).toFixed(3);
+    const refined = J.refinePeakParabolic100(att, bestF, fr);
+    const atkT = +Math.max(minBound, Math.min(maxBound, refined)).toFixed(3);
     return {
       found: true,
       attackTime: atkT,
@@ -1150,7 +1170,8 @@ J.analyzeLineVocalCoordination = (analysis, words, lineStart = 0, lineEnd = 0) =
 };
 
 /* Two-Pass Vocal-to-Lyric Optimizer:
-   Pass 1 runs anchored 10ms Viterbi alignment; Pass 2 pulls residual >28ms unvalidated words onto clean nearby vocal transients + enforces zero-overlap. */
+   Pass 1 runs anchored 10ms Viterbi alignment; Pass 2 pulls residual >24ms unvalidated words onto parabolic sub-frame
+   vocal transients while respecting internal breath pauses and enforcing zero-overlap. */
 J.optimizeLineVocalCoordination = (analysis, words, lineStart, lineEnd, lang, defaultSpeaker = 'Lead') => {
   const pass1 = J.alignLineWordsAnchored(analysis, words, lineStart, lineEnd, lang, defaultSpeaker);
   if (!analysis || !(analysis.wordAttack100 && analysis.wordAttack100.length) || !pass1.length) {
@@ -1158,6 +1179,9 @@ J.optimizeLineVocalCoordination = (analysis, words, lineStart, lineEnd, lang, de
   }
   const sLine = Math.max(0, Number(lineStart) || 0);
   const eLine = Math.max(sLine + 0.08 * pass1.length, Number(lineEnd) || (pass1[pass1.length - 1].end || sLine + 1));
+  const env = analysis.vocalEnv100;
+  const vad = analysis.voicing100;
+  const fr = analysis.fineRate || 100;
 
   for (let i = 0; i < pass1.length; i++) {
     const cur = pass1[i];
@@ -1169,7 +1193,7 @@ J.optimizeLineVocalCoordination = (analysis, words, lineStart, lineEnd, lang, de
     if (hi - lo < 0.05) continue;
 
     const atk = J.estimateVocalAttackNear(analysis, cur.start, 0.14, lo, hi - 0.035);
-    if (atk.found && Math.abs(atk.driftMs) >= 28 && Math.abs(atk.driftMs) <= 150) {
+    if (atk.found && Math.abs(atk.driftMs) >= 22 && Math.abs(atk.driftMs) <= 155) {
       const snappedS = +J.clamp(atk.attackTime, prevEnd - 0.04, hi - 0.045).toFixed(3);
       if (i > 0 && pass1[i - 1].end > snappedS - 0.008) {
         if (pass1[i - 1].validated) continue;
@@ -1179,9 +1203,33 @@ J.optimizeLineVocalCoordination = (analysis, words, lineStart, lineEnd, lang, de
       const nextE = Math.min(nextStart, Math.max(snappedS + 0.05, cur.end));
       cur.start = snappedS;
       cur.end = +Math.max(snappedS + 0.04, nextE).toFixed(3);
-      cur.alignmentConfidence = +Math.min(0.96, Math.max(Number(cur.alignmentConfidence) || 0.78, 0.89 + 0.06 * atk.clarity)).toFixed(3);
+      cur.alignmentConfidence = +Math.min(0.97, Math.max(Number(cur.alignmentConfidence) || 0.78, 0.90 + 0.06 * atk.clarity)).toFixed(3);
       cur.flags = (cur.flags || []).filter(f => f !== 'uncertain_boundary');
       cur.chars = J.buildCharTimings(cur.text, cur.start, cur.end, analysis);
+    }
+
+    // Trim long internal breath/silence tails before a clean pause so karaoke fill rests naturally between clauses
+    if (env && env.length && cur.end - cur.start >= 0.34) {
+      const fS = Math.max(0, Math.round((cur.start + 0.12) * fr));
+      const fE = Math.min(env.length - 1, Math.round(cur.end * fr));
+      let quietRun = 0, quietStartF = -1;
+      for (let f = fS; f <= fE; f++) {
+        const silent = env[f] < 0.012 && (!vad || vad[f] < 0.18);
+        if (silent) {
+          if (quietRun === 0) quietStartF = f;
+          quietRun++;
+        } else {
+          quietRun = 0;
+          quietStartF = -1;
+        }
+      }
+      if (quietRun >= 10 && quietStartF > fS) {
+        const trimmedEnd = +Math.max(cur.start + 0.10, (quietStartF / fr) + 0.02).toFixed(3);
+        if (trimmedEnd < cur.end - 0.06) {
+          cur.end = trimmedEnd;
+          cur.chars = J.buildCharTimings(cur.text, cur.start, cur.end, analysis);
+        }
+      }
     }
   }
   return pass1;
@@ -1244,8 +1292,37 @@ J.getMomentCoordinationSnapshot = (analysis, lineObj, activeWord, t) => {
   };
 };
 
+/* Beat Subdivision Helper (1 = quarter beat, 2 = eighth note / half-beat, 4 = sixteenth note) */
+J.buildBeatSubdivisionGrid = (beats, subdiv = 1) => {
+  const base = Array.isArray(beats) ? beats : [];
+  const sub = subdiv === 4 ? 4 : (subdiv === 2 ? 2 : 1);
+  if (sub === 1 || base.length < 2) {
+    return base.map((t, idx) => ({ time: Number(t) || 0, isPrimary: true, isDownbeat: idx % 4 === 0, beatIdx: idx }));
+  }
+  const out = [];
+  for (let i = 0; i < base.length; i++) {
+    const b0 = Number(base[i]) || 0;
+    out.push({ time: +b0.toFixed(3), isPrimary: true, isDownbeat: i % 4 === 0, beatIdx: i });
+    if (i + 1 < base.length) {
+      const b1 = Number(base[i + 1]) || b0;
+      const span = b1 - b0;
+      if (span >= 0.16 && span <= 2.4) {
+        for (let k = 1; k < sub; k++) {
+          out.push({
+            time: +(b0 + (span * k) / sub).toFixed(3),
+            isPrimary: false,
+            isDownbeat: false,
+            beatIdx: i + k / sub,
+          });
+        }
+      }
+    }
+  }
+  return out;
+};
+
 /* Music + Lyrics Best-Moment Convergence Engine:
-   Blends vocal attack transients, sustained harmonic voicing, and musical beat grid
+   Blends parabolic sub-frame vocal attack transients, sustained harmonic voicing, and musical beat/subdivision grid
    to pinpoint the strongest entry/anchor timestamps around a lyric line. */
 J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}) => {
   const duration = Number(analysis && analysis.duration) || Number(options.duration) || 0;
@@ -1254,9 +1331,11 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
   const vad = analysis && analysis.voicing100;
   const con = analysis && analysis.consonantFlux100;
   const fr = (analysis && (analysis.vocalEnv100 ? analysis.fineRate : analysis.energyRate)) || 100;
-  const beatArr = Array.isArray(beats) && beats.length
+  const rawBeats = Array.isArray(beats) && beats.length
     ? beats
     : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
+  const subdiv = options.subdiv === 4 ? 4 : (options.subdiv === 2 ? 2 : 1);
+  const grid = J.buildBeatSubdivisionGrid(rawBeats, subdiv);
 
   const anchor = Number.isFinite(Number(options.centerTime))
     ? Number(options.centerTime)
@@ -1272,20 +1351,29 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
   const maxResults = Math.max(1, Math.min(6, Number(options.limit) || 3));
 
   const nearestBeatInfo = (sec) => {
-    if (!beatArr.length) return { beatTime: null, distMs: 999, beatScore: 0 };
-    let lo = 0, hi = beatArr.length - 1;
+    if (!grid.length) return { beatTime: null, distMs: 999, beatScore: 0, isDownbeat: false, isPrimary: true };
+    let lo = 0, hi = grid.length - 1;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (beatArr[mid] < sec) lo = mid + 1; else hi = mid;
+      if (grid[mid].time < sec) lo = mid + 1; else hi = mid;
     }
-    let bestD = Infinity, bestB = beatArr[lo];
-    for (let k = Math.max(0, lo - 1); k <= Math.min(beatArr.length - 1, lo + 1); k++) {
-      const d = Math.abs(beatArr[k] - sec);
-      if (d < bestD) { bestD = d; bestB = beatArr[k]; }
+    let bestD = Infinity, bestNode = grid[lo];
+    for (let k = Math.max(0, lo - 1); k <= Math.min(grid.length - 1, lo + 1); k++) {
+      const d = Math.abs(grid[k].time - sec);
+      if (d < bestD) { bestD = d; bestNode = grid[k]; }
     }
     const distMs = Math.round(bestD * 1000);
-    const beatScore = bestD <= 0.14 ? Math.max(0, 1 - bestD / 0.14) : 0;
-    return { beatTime: +bestB.toFixed(3), distMs, beatScore };
+    const tol = bestNode.isPrimary ? 0.14 : 0.085;
+    let beatScore = bestD <= tol ? Math.max(0, 1 - bestD / tol) : 0;
+    if (!bestNode.isPrimary) beatScore *= 0.88;
+    else if (bestNode.isDownbeat) beatScore = Math.min(1, beatScore * 1.06);
+    return {
+      beatTime: +bestNode.time.toFixed(3),
+      distMs,
+      beatScore,
+      isDownbeat: Boolean(bestNode.isDownbeat),
+      isPrimary: Boolean(bestNode.isPrimary),
+    };
   };
 
   const candidates = [];
@@ -1300,15 +1388,13 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
     // Evaluate every 20ms step to detect vocal attack peaks + sustained follow-through
     const step = Math.max(1, Math.round(fr / 50));
     for (let f = idx0; f <= idx1; f += step) {
-      const sec = f / fr;
-      // Local peak attack in +/- 30ms neighborhood
       const p0 = Math.max(idx0, f - Math.round(0.03 * fr));
       const p1 = Math.min(idx1, f + Math.round(0.03 * fr));
       let peakF = f, peakA = att[f];
       for (let p = p0; p <= p1; p++) {
         if (att[p] > peakA) { peakA = att[p]; peakF = p; }
       }
-      const peakSec = peakF / fr;
+      const peakSec = J.refinePeakParabolic100(att, peakF, fr);
       if (peakSec < minBound || peakSec > maxBound) continue;
 
       // Sustain energy over next 180ms confirms real singing rather than transient click
@@ -1328,13 +1414,13 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
       const bInfo = nearestBeatInfo(peakSec);
       const anchorProximity = Math.max(0, 1 - Math.min(1, Math.abs(peakSec - anchor) / 2.2));
       const beatDistMs = bInfo.distMs;
-      const hasBeatLock = beatDistMs <= 75;
+      const hasBeatLock = beatDistMs <= (bInfo.isPrimary ? 75 : 52);
       const hasStrongVocal = peakA >= 0.10 && sustainEnv >= 0.22;
 
       if (!hasStrongVocal && bInfo.beatScore < 0.72) continue;
 
-      // Convergence bonus when vocal onset and musical beat land together
-      const fusionBonus = (hasBeatLock && hasStrongVocal) ? 0.18 : 0;
+      const downbeatBoost = (hasBeatLock && bInfo.isDownbeat && hasStrongVocal) ? 0.04 : 0;
+      const fusionBonus = (hasBeatLock && hasStrongVocal) ? (0.18 + downbeatBoost) : 0;
       const total = Math.min(
         0.99,
         0.54 * vocalScore + 0.28 * bInfo.beatScore + 0.10 * anchorProximity + fusionBonus,
@@ -1349,6 +1435,7 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
         score: Math.round(total * 100),
         kind,
         converged: kind === 'fusion',
+        isDownbeat: bInfo.isDownbeat,
         beatTime: bInfo.beatTime,
         beatDistMs,
         attackStrength: +peakA.toFixed(3),
@@ -1360,11 +1447,13 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
     }
   }
 
-  // Always include nearest musical beat candidates if few acoustic peaks were found
-  if (beatArr.length) {
-    for (let i = 0; i < beatArr.length; i++) {
-      const b = beatArr[i];
+  // Include grid beat / subdivision candidates when acoustic peaks are sparse or music-led
+  if (grid.length) {
+    for (let i = 0; i < grid.length; i++) {
+      const node = grid[i];
+      const b = node.time;
       if (b < minBound || b > maxBound) continue;
+      if (!node.isPrimary && candidates.length >= 2) continue;
       const anchorProx = Math.max(0, 1 - Math.min(1, Math.abs(b - anchor) / 2.2));
       let envAtB = 0.25, attAtB = 0;
       if (hasAcoustic) {
@@ -1372,18 +1461,20 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
         envAtB = Math.min(1, (env[bf] || 0) * 2.5);
         attAtB = att[bf] || 0;
       }
-      const bScore = Math.min(0.95, 0.50 + 0.26 * envAtB + 0.12 * attAtB + 0.12 * anchorProx);
+      const primaryBias = node.isPrimary ? (node.isDownbeat ? 0.03 : 0) : -0.08;
+      const bScore = Math.min(0.95, 0.50 + primaryBias + 0.26 * envAtB + 0.12 * attAtB + 0.12 * anchorProx);
       candidates.push({
         time: +b.toFixed(3),
         score: Math.round(bScore * 100),
         kind: (attAtB >= 0.12 && envAtB >= 0.25) ? 'fusion' : 'beat',
         converged: attAtB >= 0.12 && envAtB >= 0.25,
+        isDownbeat: node.isDownbeat,
         beatTime: +b.toFixed(3),
         beatDistMs: 0,
         attackStrength: +attAtB.toFixed(3),
         vocalPresence: +envAtB.toFixed(2),
         vocalAttackPct: Math.round(Math.min(1, attAtB / 0.85) * 100),
-        beatMatchPct: 100,
+        beatMatchPct: node.isPrimary ? 100 : 88,
         sustainPct: Math.round(envAtB * 100),
       });
     }
@@ -1403,6 +1494,7 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
       score: 62,
       kind: 'anchor',
       converged: false,
+      isDownbeat: false,
       beatTime: null,
       beatDistMs: 999,
       attackStrength: 0,
@@ -1414,57 +1506,118 @@ J.findOptimalSyncMoments = (analysis, beats = null, lineObj = null, options = {}
     best: deduped[0] || null,
     candidates: deduped,
     hasAudio: hasAcoustic,
-    hasBeats: beatArr.length > 0,
+    hasBeats: rawBeats.length > 0,
+    subdiv,
   };
 };
 
-/* Real-time upcoming optimal convergence window relative to playhead t */
-J.getNextOptimalMoment = (analysis, beats, t, targetTime = null, lookAhead = 2.4) => {
-  const now = Number(t) || 0;
-  const att = analysis && (analysis.wordAttack100 || analysis.vocalOnset);
-  const env = analysis && (analysis.vocalEnv100 || analysis.vocalEnergy);
-  const fr = (analysis && (analysis.vocalEnv100 ? analysis.fineRate : analysis.energyRate)) || 100;
+/* Precomputed whole-track convergence peak index cached on analysis object for O(log N) 60fps radar */
+J.getOptimalPeakCache = (analysis, beats = null, subdiv = 1) => {
   const beatArr = Array.isArray(beats) && beats.length
     ? beats
     : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
-  const loT = Math.max(0, now - 0.08);
-  const hiT = now + Math.max(0.5, lookAhead);
+  const att = analysis && (analysis.wordAttack100 || analysis.vocalOnset);
+  const env = analysis && (analysis.vocalEnv100 || analysis.vocalEnergy);
+  const fr = (analysis && (analysis.vocalEnv100 ? analysis.fineRate : analysis.energyRate)) || 100;
+  const sub = subdiv === 4 ? 4 : (subdiv === 2 ? 2 : 1);
+  const sig = `${att ? att.length : 0}:${env ? env.length : 0}:${beatArr.length}:${sub}:${Math.round(fr)}`;
+  if (analysis && analysis._optPeakCache && analysis._optPeakCache.sig === sig) {
+    return analysis._optPeakCache.peaks;
+  }
 
+  const grid = J.buildBeatSubdivisionGrid(beatArr, sub);
   const peaks = [];
+  let gi = 0;
+
   if (att && att.length && fr > 0) {
-    const f0 = Math.max(0, Math.floor(loT * fr));
-    const f1 = Math.min(att.length - 1, Math.ceil(hiT * fr));
     const step = Math.max(1, Math.round(fr / 50));
-    for (let f = f0; f <= f1; f += step) {
+    for (let f = 0; f < att.length; f += step) {
       if (att[f] < 0.12) continue;
-      const ft = f / fr;
-      // Check nearest beat within 65ms
-      let nearBeat = false;
-      for (let bi = 0; bi < beatArr.length; bi++) {
-        const b = beatArr[bi];
-        if (b < ft - 0.08) continue;
-        if (b > ft + 0.08) break;
-        nearBeat = true; break;
+      // Local peak refinement over ±1 frame + parabolic sub-frame vertex
+      let bestF = f;
+      if (f > 0 && att[f - 1] > att[bestF]) bestF = f - 1;
+      if (f + 1 < att.length && att[f + 1] > att[bestF]) bestF = f + 1;
+      const ft = J.refinePeakParabolic100(att, bestF, fr);
+
+      while (gi < grid.length && grid[gi].time < ft - 0.08) gi++;
+      let nearBeat = false, isDownbeat = false;
+      for (let k = Math.max(0, gi - 1); k < grid.length && grid[k].time <= ft + 0.08; k++) {
+        if (Math.abs(grid[k].time - ft) <= (grid[k].isPrimary ? 0.07 : 0.05)) {
+          nearBeat = true;
+          if (grid[k].isDownbeat) isDownbeat = true;
+        }
       }
-      const eVal = env ? Math.min(1, (env[f] || 0) * 3) : 0.5;
-      const sc = Math.round(Math.min(99, (0.58 * att[f] + 0.22 * eVal + (nearBeat ? 0.24 : 0)) * 100));
-      if (!peaks.some(p => Math.abs(p.time - ft) < 0.16)) {
+      const eVal = env ? Math.min(1, (env[bestF] || 0) * 3) : 0.5;
+      const sc = Math.round(Math.min(99, (0.58 * att[bestF] + 0.22 * eVal + (nearBeat ? (isDownbeat ? 0.26 : 0.22) : 0)) * 100));
+      if (!peaks.length || ft - peaks[peaks.length - 1].time >= 0.16) {
         peaks.push({
-          time: +ft.toFixed(3),
+          time: ft,
           score: sc,
           converged: nearBeat,
+          isDownbeat,
           kind: nearBeat ? 'fusion' : 'vocal',
         });
+      } else if (sc > peaks[peaks.length - 1].score) {
+        peaks[peaks.length - 1] = {
+          time: ft,
+          score: sc,
+          converged: nearBeat,
+          isDownbeat,
+          kind: nearBeat ? 'fusion' : 'vocal',
+        };
       }
     }
   }
-  if (!peaks.length && beatArr.length) {
-    for (let bi = 0; bi < beatArr.length; bi++) {
-      const b = beatArr[bi];
-      if (b < loT) continue;
-      if (b > hiT) break;
-      peaks.push({ time: +b.toFixed(3), score: 74, converged: false, kind: 'beat' });
+
+  if (grid.length) {
+    // Merge grid markers only when not covered by nearby acoustic peaks
+    for (let i = 0; i < grid.length; i++) {
+      const g = grid[i];
+      if (!g.isPrimary && peaks.length) continue;
+      let hasClose = false;
+      // Binary search around g.time
+      let lo = 0, hi = peaks.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const dt = peaks[mid].time - g.time;
+        if (Math.abs(dt) < 0.14) { hasClose = true; break; }
+        if (dt < 0) lo = mid + 1; else hi = mid - 1;
+      }
+      if (!hasClose && (!peaks.length || !att || !att.length)) {
+        peaks.push({
+          time: g.time,
+          score: g.isDownbeat ? 78 : 74,
+          converged: false,
+          isDownbeat: g.isDownbeat,
+          kind: 'beat',
+        });
+      }
     }
+    peaks.sort((a, b) => a.time - b.time);
+  }
+
+  if (analysis) {
+    analysis._optPeakCache = { sig, peaks };
+  }
+  return peaks;
+};
+
+/* Real-time O(log N) upcoming optimal convergence window relative to playhead t */
+J.getNextOptimalMoment = (analysis, beats, t, targetTime = null, lookAhead = 2.4, subdiv = 1) => {
+  const now = Number(t) || 0;
+  const loT = Math.max(0, now - 0.08);
+  const hiT = now + Math.max(0.5, lookAhead);
+  const allPeaks = J.getOptimalPeakCache(analysis, beats, subdiv);
+
+  // Binary search first index >= loT
+  let lo = 0, hi = allPeaks.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (allPeaks[mid].time < loT) lo = mid + 1; else hi = mid;
+  }
+  const peaks = [];
+  for (let i = lo; i < allPeaks.length && allPeaks[i].time <= hiT; i++) {
+    peaks.push(allPeaks[i]);
   }
 
   let next = null;
@@ -1475,21 +1628,22 @@ J.getNextOptimalMoment = (analysis, beats, t, targetTime = null, lookAhead = 2.4
       deltaSec: +(targetTime - now).toFixed(3),
       score: matchPeak ? Math.max(82, matchPeak.score) : 80,
       converged: Boolean(matchPeak && matchPeak.converged),
+      isDownbeat: Boolean(matchPeak && matchPeak.isDownbeat),
       kind: matchPeak ? matchPeak.kind : 'target',
     };
   } else if (peaks.length) {
-    const future = peaks.filter(p => p.time >= now - 0.06).sort((a, b) => a.time - b.time);
-    const chosen = future[0] || peaks[0];
+    const chosen = peaks.find(p => p.time >= now - 0.06) || peaks[0];
     next = {
       time: chosen.time,
       deltaSec: +(chosen.time - now).toFixed(3),
       score: chosen.score,
       converged: chosen.converged,
+      isDownbeat: Boolean(chosen.isDownbeat),
       kind: chosen.kind,
     };
   }
 
-  return { next, markers: peaks.slice(0, 12) };
+  return { next, markers: peaks.slice(0, 14) };
 };
 
 /* Whole-song Music + Lyrics Coordination Audit (Step 6 Validation summary) */
@@ -1560,7 +1714,7 @@ J.evaluateSongCoordination = (analysis, beats, lines = []) => {
 };
 
 /* Snap untimed (or optionally all unlocked) lyric lines onto their highest-scoring Voice+Beat convergence anchors monotonically */
-J.autoAnchorAllLinesOptimal = (analysis, beats, lines = [], existingLineTimes = {}, overwriteExisting = false) => {
+J.autoAnchorAllLinesOptimal = (analysis, beats, lines = [], existingLineTimes = {}, overwriteExisting = false, subdiv = 1) => {
   const out = Object.assign({}, existingLineTimes || {});
   if (!Array.isArray(lines) || !lines.length) return { lineTimes: out, anchoredCount: 0, avgScore: 0 };
   let prevAnchor = 0;
@@ -1587,6 +1741,7 @@ J.autoAnchorAllLinesOptimal = (analysis, beats, lines = [], existingLineTimes = 
       minBound: minB,
       maxBound: maxB,
       limit: 1,
+      subdiv,
     });
     if (found && found.best && found.best.score >= 55) {
       out[i] = found.best.time;
@@ -1601,6 +1756,242 @@ J.autoAnchorAllLinesOptimal = (analysis, beats, lines = [], existingLineTimes = 
     lineTimes: out,
     anchoredCount,
     avgScore: anchoredCount ? Math.round(scoreSum / anchoredCount) : 0,
+  };
+};
+
+/* Tap-Driven Rhythmic Groove Propagator:
+   Learns user rhythmic offset & cadence from >= 1 live taps relative to beats/baseline lines,
+   and projects monotonic Voice+Beat synchronized entries onto subsequent untapped lines. */
+J.propagateGrooveFromTaps = (analysis, beats, lines = [], doneTaps = [], existingLineTimes = {}, options = {}) => {
+  const out = Object.assign({}, existingLineTimes || {});
+  if (!Array.isArray(lines) || !lines.length) {
+    return { lineTimes: out, propagatedCount: 0, grooveOffsetMs: 0, avgScore: 0 };
+  }
+  const beatArr = Array.isArray(beats) && beats.length
+    ? beats
+    : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
+  const grid = J.buildBeatSubdivisionGrid(beatArr, options.subdiv || 1);
+  const startFromLine = Math.max(0, Number(options.fromLine) || 0);
+
+  // Measure systematic offset between user's tapped timestamps and line baseline / nearest grid
+  const deltas = [];
+  let maxTappedLine = -1;
+  for (const d of (Array.isArray(doneTaps) ? doneTaps : [])) {
+    if (!d || d.kind === 'skip' || d.kind === 'cut') continue;
+    const li = d.kind === 'word' ? d.li : d.i;
+    if (!Number.isFinite(li) || li < 0 || li >= lines.length) continue;
+    if (li > maxTappedLine) maxTappedLine = li;
+    const tVal = out[li];
+    if (tVal == null || !grid.length) continue;
+    let bestD = Infinity, signedD = 0;
+    for (let g = 0; g < grid.length; g++) {
+      const diff = tVal - grid[g].time;
+      if (Math.abs(diff) < bestD) { bestD = Math.abs(diff); signedD = diff; }
+      if (grid[g].time > tVal + 0.3) break;
+    }
+    if (bestD <= 0.18) deltas.push(signedD);
+  }
+  deltas.sort((a, b) => a - b);
+  const medianOffset = deltas.length ? deltas[Math.floor(deltas.length / 2)] : 0;
+  const clampedOffset = J.clamp(medianOffset, -0.14, 0.14);
+
+  const anchorStartIdx = Math.max(startFromLine, maxTappedLine + 1);
+  let prevAnchor = 0;
+  for (let i = 0; i < anchorStartIdx && i < lines.length; i++) {
+    const tExisting = out[i] != null ? Number(out[i]) : Number(lines[i] && lines[i].start);
+    if (Number.isFinite(tExisting)) prevAnchor = Math.max(prevAnchor, tExisting + 0.15);
+  }
+
+  let propagatedCount = 0;
+  let scoreSum = 0;
+  for (let i = anchorStartIdx; i < lines.length; i++) {
+    const ln = lines[i];
+    if (!ln || ln.interlude) {
+      const baseInter = out[i] != null ? Number(out[i]) : Number(ln && ln.start);
+      if (Number.isFinite(baseInter)) prevAnchor = Math.max(prevAnchor, baseInter + 0.2);
+      continue;
+    }
+    const base = Number.isFinite(Number(ln.start)) ? Number(ln.start) : prevAnchor + 0.5;
+    const shiftedCenter = Math.max(prevAnchor + 0.14, base + clampedOffset);
+    const nextLn = i + 1 < lines.length ? lines[i + 1] : null;
+    const upperCap = nextLn && Number.isFinite(Number(nextLn.start))
+      ? Math.max(shiftedCenter + 0.35, Number(nextLn.start) - 0.10)
+      : shiftedCenter + 1.1;
+
+    if (analysis && (analysis.wordAttack100 || grid.length)) {
+      const found = J.findOptimalSyncMoments(analysis, beatArr, ln, {
+        centerTime: shiftedCenter,
+        minBound: Math.max(prevAnchor + 0.12, shiftedCenter - 0.42),
+        maxBound: Math.min(upperCap, shiftedCenter + 0.55),
+        limit: 1,
+        subdiv: options.subdiv || 1,
+      });
+      if (found && found.best) {
+        out[i] = +Math.max(prevAnchor + 0.12, found.best.time).toFixed(3);
+        prevAnchor = out[i] + 0.15;
+        scoreSum += found.best.score || 70;
+        propagatedCount++;
+        continue;
+      }
+    }
+    out[i] = +Math.max(prevAnchor + 0.12, shiftedCenter).toFixed(3);
+    prevAnchor = out[i] + 0.15;
+    scoreSum += 70;
+    propagatedCount++;
+  }
+
+  return {
+    lineTimes: out,
+    propagatedCount,
+    grooveOffsetMs: Math.round(clampedOffset * 1000),
+    avgScore: propagatedCount ? Math.round(scoreSum / propagatedCount) : 0,
+  };
+};
+
+/* Beat + Subdivision + Parabolic Vocal Word Coordinator:
+   First runs 2-pass vocal-to-lyric optimization, then locks stressed/initial unvalidated words onto nearby
+   Voice+Beat convergence nodes matching the user's rhythmic subdivision (1/1, 1/2, or 1/4) while enforcing
+   strict monotonicity and >=45ms word duration. */
+J.coordinatePhraseWordsPro = (analysis, beats, words, lineStart, lineEnd, lang, options = {}) => {
+  const spk = (options && options.speaker) || 'Lead';
+  const subdiv = (options && (options.subdiv === 4 || options.subdiv === 2)) ? options.subdiv : 1;
+  const coordinated = J.optimizeLineVocalCoordination(analysis, words, lineStart, lineEnd, lang, spk);
+  if (!Array.isArray(coordinated) || !coordinated.length) return coordinated;
+
+  const beatArr = Array.isArray(beats) && beats.length
+    ? beats
+    : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
+  if (!beatArr.length) return coordinated;
+
+  const grid = J.buildBeatSubdivisionGrid(beatArr, subdiv);
+  if (!grid.length) return coordinated;
+
+  const sLine = Math.max(0, Number(lineStart) || 0);
+  const eLine = Math.max(sLine + 0.08 * coordinated.length, Number(lineEnd) || coordinated[coordinated.length - 1].end || sLine + 1);
+  const att = analysis && analysis.wordAttack100;
+  const fr = (analysis && analysis.fineRate) || 100;
+  const baseBeatTol = subdiv >= 4 ? 0.045 : (subdiv === 2 ? 0.055 : 0.068);
+  const maxSearchTol = 0.115;
+
+  for (let i = 0; i < coordinated.length; i++) {
+    const w = coordinated[i];
+    if (!w || w.validated) continue;
+    const prevEnd = i > 0 ? coordinated[i - 1].end + 0.008 : sLine;
+    const nextStart = i + 1 < coordinated.length ? coordinated[i + 1].start - 0.008 : eLine;
+    const curStart = Number(w.start) || sLine;
+
+    // Find closest beat/subdivision node inside maxSearchTol
+    let lo = 0, hi = grid.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (grid[mid].time < curStart) lo = mid + 1; else hi = mid;
+    }
+    let bestNode = null, bestDist = Infinity;
+    for (let k = Math.max(0, lo - 1); k <= Math.min(grid.length - 1, lo + 1); k++) {
+      const d = Math.abs(grid[k].time - curStart);
+      if (d < bestDist) { bestDist = d; bestNode = grid[k]; }
+    }
+    if (!bestNode || bestDist > maxSearchTol) continue;
+
+    // Require either primary beat inside baseBeatTol OR strong vocal transient confirmation inside maxSearchTol
+    let hasVocalConfirm = (bestNode.isPrimary || bestNode.isDownbeat) && bestDist <= baseBeatTol;
+    let targetT = bestNode.time;
+    if (att && att.length && fr > 0) {
+      const bf = Math.max(0, Math.min(att.length - 1, Math.round(bestNode.time * fr)));
+      let peakF = bf, peakA = 0;
+      for (let f = Math.max(0, bf - 3); f <= Math.min(att.length - 1, bf + 3); f++) {
+        if (att[f] > peakA) { peakA = att[f]; peakF = f; }
+      }
+      if (peakA >= (bestDist <= baseBeatTol ? 0.08 : 0.25)) {
+        hasVocalConfirm = true;
+        const vPeak = J.refinePeakParabolic100(att, peakF, fr);
+        if (Math.abs(vPeak - bestNode.time) <= 0.03) {
+          targetT = 0.55 * bestNode.time + 0.45 * vPeak;
+        }
+      }
+    }
+    if (!hasVocalConfirm) continue;
+
+    const minAllowed = Math.max(sLine, prevEnd);
+    const maxAllowed = Math.min(nextStart - 0.045, w.end - 0.045);
+    if (maxAllowed <= minAllowed) continue;
+
+    const snappedS = +J.clamp(targetT, minAllowed, maxAllowed).toFixed(3);
+    if (Math.abs(snappedS - curStart) >= 0.008) {
+      w.start = snappedS;
+      w.end = +Math.max(snappedS + 0.045, w.end).toFixed(3);
+      w.alignmentConfidence = +Math.min(0.98, Math.max(Number(w.alignmentConfidence) || 0.82, 0.92)).toFixed(3);
+      w.chars = J.buildCharTimings(w.text, w.start, w.end, analysis);
+    }
+  }
+  return coordinated;
+};
+
+/* Auto Video-Cut Coordination on Music + Vocals:
+   Aligns internal multi-cut "/" transitions (cutTime[1..cutCount-1]) onto Voice+Beat convergence peaks
+   or phrase-proportional beat grid nodes inside a lyric line. */
+J.suggestCutTimesOnMusic = (analysis, beats, lineObj, cutCount = 2, subdiv = 1) => {
+  const nCuts = Math.max(1, Math.floor(Number(cutCount) || 1));
+  if (nCuts <= 1 || !lineObj) {
+    return { cutTime: {}, offsets: [], score: 0, alignedToBeats: false };
+  }
+  const lnStart = Math.max(0, Number(lineObj.start) || 0);
+  const lnEnd = Math.max(lnStart + 0.55, Number(lineObj.visEnd || lineObj.end) || lnStart + 2.2);
+  const span = lnEnd - lnStart;
+  const sub = subdiv === 4 ? 4 : (subdiv === 2 ? 2 : 1);
+  const beatArr = Array.isArray(beats) && beats.length
+    ? beats
+    : (Array.isArray(analysis && analysis.beats) ? analysis.beats : []);
+  const minGap = Math.max(0.24, Math.min(0.45, span / (nCuts * 1.65)));
+
+  const cutTime = {};
+  const offsets = [];
+  let prevAbs = lnStart;
+  let scoreSum = 0;
+
+  for (let k = 1; k < nCuts; k++) {
+    const remainingCuts = nCuts - k;
+    const nominal = lnStart + (span * k) / nCuts;
+    const minB = prevAbs + minGap;
+    const maxB = lnEnd - remainingCuts * minGap;
+    if (maxB <= minB + 0.02) {
+      const fallbackAbs = +(minB).toFixed(3);
+      const off = +Math.max(0.18, fallbackAbs - lnStart).toFixed(3);
+      cutTime[k] = off;
+      offsets.push(off);
+      prevAbs = fallbackAbs;
+      scoreSum += 65;
+      continue;
+    }
+
+    let chosenAbs = nominal;
+    let sc = 72;
+    if (analysis || beatArr.length) {
+      const searchSpan = Math.min(0.65, Math.max(0.24, span / (nCuts * 1.4)));
+      const found = J.findOptimalSyncMoments(analysis, beatArr, lineObj, {
+        centerTime: nominal,
+        minBound: Math.max(minB, nominal - searchSpan),
+        maxBound: Math.min(maxB, nominal + searchSpan),
+        limit: 1,
+        subdiv: sub,
+      });
+      if (found && found.best) {
+        chosenAbs = J.clamp(found.best.time, minB, maxB);
+        sc = found.best.score || 78;
+      }
+    }
+    const off = +Math.max(0.18, chosenAbs - lnStart).toFixed(3);
+    cutTime[k] = off;
+    offsets.push(off);
+    prevAbs = chosenAbs;
+    scoreSum += sc;
+  }
+
+  return {
+    cutTime,
+    offsets,
+    score: offsets.length ? Math.round(scoreSum / offsets.length) : 0,
+    alignedToBeats: beatArr.length > 0,
   };
 };
 
