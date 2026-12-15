@@ -8393,14 +8393,53 @@ function syncAiActionButtonsState() {
     bai.setAttribute('aria-busy', busy ? 'true' : 'false');
   }
   if (bcanc) {
-    bcanc.hidden = activeKind !== 'ai_transcribe';
+    bcanc.hidden = !(activeKind === 'ai_transcribe' || activeKind === 'vocal_sync');
   }
   if (bvs) {
     const busy = activeKind === 'vocal_sync';
+    const uiL = (document.documentElement.lang || 'fr').toLowerCase();
+    const lip = S.project && S.project.detection && S.project.detection.validationSummary && S.project.detection.validationSummary.lipSync;
+    const maskStats = hasAudio && J.evaluateVocalMaskStats ? J.evaluateVocalMaskStats(S.audio) : null;
+    const audit = S.vocalSyncLastAudit || null;
+    const vsHigh = Boolean(!busy && lip && lip.measuredWords > 0 && (lip.tightSyncPct >= 75 || lip.avgDriftMs <= 35));
+    const vsNeeds = Boolean(!busy && lip && lip.measuredWords > 0 && lip.avgDriftMs > 65);
+
     bvs.classList.toggle('is-syncing', busy);
     bvs.classList.toggle('is-ready', hasAudio && hasRealLyrics && !activeKind);
+    bvs.classList.toggle('is-high', vsHigh);
+    bvs.classList.toggle('is-needs-sync', vsNeeds);
     bvs.disabled = Boolean(activeKind);
     bvs.setAttribute('aria-busy', busy ? 'true' : 'false');
+
+    const titleParts = [];
+    if (uiL === 'en') titleParts.push('Voice Sync (10ms Spectral Vocal Mask + Neural DTW)');
+    else if (uiL.startsWith('zh')) titleParts.push('人聲同步（10ms 頻譜人聲遮罩 + 類神經對齊）');
+    else titleParts.push('Synchro Voix & Paroles (Masque Vocal Spectral 10 ms + DTW)');
+    if (maskStats) {
+      titleParts.push(uiL === 'en'
+        ? `Mask ${maskStats.clarityPct}%${maskStats.hasStereoMask ? ` (+${maskStats.stereoMaskGainDb} dB center)` : ''}`
+        : `Masque ${maskStats.clarityPct}%${maskStats.hasStereoMask ? ` (+${maskStats.stereoMaskGainDb} dB centre)` : ''}`);
+    }
+    if (lip && lip.measuredWords > 0) {
+      titleParts.push(`±${lip.avgDriftMs} ms · ${lip.tightSyncPct}%`);
+    }
+    if (audit && audit.realFilesRead > 0) {
+      titleParts.push(`${audit.realFilesRead} Skills`);
+    }
+    bvs.title = titleParts.join(' · ');
+
+    const vsTag = $('btnVocalSyncTag');
+    if (vsTag && !busy) {
+      if (lip && lip.measuredWords > 0) {
+        vsTag.textContent = `±${lip.avgDriftMs}ms · ${lip.tightSyncPct}%`;
+      } else if (maskStats) {
+        vsTag.textContent = maskStats.hasStereoMask
+          ? `${maskStats.clarityPct}% · +${maskStats.stereoMaskGainDb}dB`
+          : `${maskStats.clarityPct}% VOX`;
+      } else {
+        vsTag.textContent = uiL === 'en' ? 'MASK 10ms' : (uiL.startsWith('zh') ? '遮罩 10ms' : 'MASQUE 10ms');
+      }
+    }
   }
   if (btap) {
     const hasLines = !!(S.plan && S.plan.lines && S.plan.lines.length);
@@ -9025,11 +9064,14 @@ function bind() {
   const bcanc = $('btnCancelAiTranscribe');
   if (bcanc) {
     bcanc.addEventListener('click', () => {
-      if (S.syncTask && S.syncTask.kind === 'ai_transcribe' && S.syncTask.controller) {
+      if (S.syncTask && (S.syncTask.kind === 'ai_transcribe' || S.syncTask.kind === 'vocal_sync') && S.syncTask.controller) {
+        const wasVocal = S.syncTask.kind === 'vocal_sync';
         try { S.syncTask.controller.abort(new Error('aborted')); } catch (e) {}
         const isFr = document.documentElement.lang === 'fr';
         const isEn = document.documentElement.lang === 'en';
-        toast(isFr ? '⏹ Analyse IA annulée.' : isEn ? '⏹ AI transcription cancelled.' : '⏹ 已取消 AI 识词分析。');
+        toast(wasVocal
+          ? (isFr ? '⏹ Synchro Voix & Paroles annulée.' : isEn ? '⏹ Voice Sync cancelled.' : '⏹ 已取消人聲同步。')
+          : (isFr ? '⏹ Analyse IA annulée.' : isEn ? '⏹ AI transcription cancelled.' : '⏹ 已取消 AI 识词分析。'));
       }
     });
   }
@@ -9135,11 +9177,43 @@ function bind() {
       const fillEl = $('aiProgressFill');
       const stepsEl = $('aiProgressSteps');
       const liveEl = $('aiLiveTranscript');
+      const timeEl = $('aiProgressTime');
+      const metaEl = $('aiProgressMeta');
+      const vsTagEl = $('btnVocalSyncTag');
       if (liveEl) { liveEl.hidden = true; liveEl.innerHTML = ''; }
+      if (timeEl) timeEl.textContent = '0.0s';
+      const preMask = J.evaluateVocalMaskStats ? J.evaluateVocalMaskStats(S.audio) : null;
+      if (metaEl) {
+        if (preMask) {
+          metaEl.textContent = isFr
+            ? `Masque vocal · Clarté ${preMask.clarityPct}% · Voix ${preMask.vocalSharePct}%${preMask.hasStereoMask ? ` · Gain centre +${preMask.stereoMaskGainDb} dB` : ''}`
+            : `Vocal Mask · Clarity ${preMask.clarityPct}% · Voice ${preMask.vocalSharePct}%${preMask.hasStereoMask ? ` · Center +${preMask.stereoMaskGainDb} dB` : ''}`;
+          metaEl.hidden = false;
+        } else {
+          metaEl.hidden = true;
+          metaEl.textContent = '';
+        }
+      }
+      const tVsStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const vsTimerId = setInterval(() => {
+        if (timeEl) {
+          const elapsed = ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - tVsStart) / 1000;
+          timeEl.textContent = elapsed.toFixed(1) + 's';
+        }
+      }, 100);
 
       let lastLiveUiSyncMs = 0;
-      const streamedLineTimes = Object.assign({}, (S.project.timing && S.project.timing.lineTimes) || {});
-      const streamedWordTimes = Object.assign({}, (S.project.timing && S.project.timing.wordTimes) || {});
+      ensureTimingMaps();
+      const streamedLineTimes = {};
+      const streamedWordTimes = {};
+      Object.keys(S.project.timing.lineTimes || {}).forEach(k => {
+        const words = Array.isArray(S.project.timing.wordTimes && S.project.timing.wordTimes[k]) ? S.project.timing.wordTimes[k] : [];
+        const meta = S.project.timing.lineMeta && S.project.timing.lineMeta[k];
+        if (words.some(w => w && w.validated) || (meta && meta.userLocked)) {
+          streamedLineTimes[k] = S.project.timing.lineTimes[k];
+          if (words.length) streamedWordTimes[k] = words;
+        }
+      });
 
       const setSyncProg = (st, customLabel = '', meta = null) => {
         const defaultPct = [18, 45, 78, 100][Math.max(0, Math.min(3, (st | 0) - 1))] || 20;
@@ -9160,6 +9234,13 @@ function bind() {
           });
         }
         bvsLbl.textContent = isFr ? `Synchro · ${pct}%` : isEn ? `Sync · ${pct}%` : `同步 · ${pct}%`;
+        if (vsTagEl) vsTagEl.textContent = `${pct}%`;
+        if (metaEl && meta && meta.matchedCount != null && meta.totalTokens) {
+          metaEl.textContent = isFr
+            ? `${meta.matchedCount}/${meta.totalTokens} mots ancrés · Masque ${preMask ? preMask.clarityPct + '%' : '10ms'}`
+            : `${meta.matchedCount}/${meta.totalTokens} words locked · Mask ${preMask ? preMask.clarityPct + '%' : '10ms'}`;
+          metaEl.hidden = false;
+        }
       };
 
       const onLiveSyncEvent = (evt) => {
@@ -9171,10 +9252,10 @@ function bind() {
           S.project.timing.lineTimes = Object.assign({}, streamedLineTimes);
           S.project.timing.wordTimes = Object.assign({}, streamedWordTimes);
           const now = performance.now();
-          if (now - lastLiveUiSyncMs > 180) {
+          if (now - lastLiveUiSyncMs > 220) {
             lastLiveUiSyncMs = now;
             replan();
-            syncUI();
+            if (typeof syncLyricsEditor === 'function') syncLyricsEditor();
           }
         }
         if (liveEl) {
@@ -9212,10 +9293,14 @@ function bind() {
         if ((!alignLangHint || alignLangHint === 'auto') && /[\u4e00-\u9fff]/.test(`${S.project.lyrics || ''} ${S.project.title || ''} ${S.project.artist || ''} ${(S.audio && S.audio.fileName) || ''}`)) {
           alignLangHint = 'zh-Hans';
         }
+        const skillsPreloadPromise = typeof runVocalMaskSkillsAudit === 'function'
+          ? runVocalMaskSkillsAudit(null, { preloadOnly: true }).catch(() => null)
+          : Promise.resolve(null);
         const aligned = await J.aiAlignVocals(S.audio, origPlanLines, alignLangHint, setSyncProg, onLiveSyncEvent, {
           signal: controller ? controller.signal : undefined,
           existingWordTimes: S.project.timing && S.project.timing.wordTimes,
           existingLineTimes: S.project.timing && S.project.timing.lineTimes,
+          existingLineMeta: S.project.timing && S.project.timing.lineMeta,
         });
         if (aligned && aligned.aborted) return;
 
@@ -9402,7 +9487,8 @@ function bind() {
             }
           };
 
-          if (reformList.length > 0 || problemList.length > 0 || hasRecRecovery) {
+          const hasRichDiag = Boolean(reformList.length > 0 || problemList.length > 0 || hasRecRecovery);
+          if (hasRichDiag) {
             const recLines = hasRecRecovery ? aligned.recognizedLines : [];
             const diagSummaryMsg = (() => {
               if (reformList.length && problemList.length) {
@@ -9485,7 +9571,16 @@ function bind() {
                 toast(isFr ? `🎤 ${recLines.length} paroles IA appliquées & synchronisées !` : isEn ? `🎤 Applied & synced ${recLines.length} AI lyrics!` : `🎤 已套用並同步 ${recLines.length} 句 AI 歌詞！`);
               } : null,
             });
-          } else if (aligned && aligned.requiresBilling) {
+          }
+          let auditResult = null;
+          if (typeof runVocalMaskSkillsAudit === 'function') {
+            const preloadedAudit = await skillsPreloadPromise;
+            auditResult = await runVocalMaskSkillsAudit(aligned, {
+              preloadedAudit,
+              allowActionBar: !hasRichDiag,
+            }).catch(() => null);
+          }
+          if (!hasRichDiag && aligned && aligned.requiresBilling && !(auditResult && auditResult.showedActionBar)) {
             showAiVoiceActionBar({
               message: isFr
                 ? `✅ Calage vocal acoustique appliqué (${lineCount} lignes${cohNote}). Astuce : pour générer ou corriger automatiquement des paroles manquantes, utilisez la Reconnaissance Vocale en direct :`
@@ -9499,17 +9594,161 @@ function bind() {
           toast(isFr ? 'Échec de la synchronisation vocale' : isEn ? 'Could not synchronize vocals' : '未能成功识别人声同步');
         }
       } catch (err) {
+        if (err && (err.name === 'AbortError' || err.message === 'aborted')) return;
         toast((isFr ? 'Erreur de synchro : ' : isEn ? 'Sync error: ' : '同步出错: ') + (err && err.message ? err.message : ''));
       } finally {
+        clearInterval(vsTimerId);
         if (S.syncTask && S.syncTask.controller === controller) S.syncTask = null;
         bvsLbl.textContent = origTxt;
         syncAiActionButtonsState();
         if (liveEl) liveEl.hidden = true;
+        if (metaEl) metaEl.hidden = true;
         if (pBox && !(activeVoiceController && activeVoiceController.isActive())) {
           setTimeout(() => { if (!S.syncTask) pBox.hidden = true; }, syncDone ? 650 : 200);
         }
       }
     });
+  }
+
+  async function runVocalMaskSkillsAudit(aligned, opts = {}) {
+    if (!S.audio || !S.plan || !S.plan.lines || !S.plan.lines.length) return null;
+    const isFr = document.documentElement.lang === 'fr';
+    const isEn = document.documentElement.lang === 'en';
+    const mStats = (aligned && aligned.vocalMaskStats) || (J.evaluateVocalMaskStats ? J.evaluateVocalMaskStats(S.audio) : null);
+    const lip = S.project && S.project.detection && S.project.detection.validationSummary && S.project.detection.validationSummary.lipSync;
+    const taskPrompt = [
+      'Synchro Voix & Paroles masque vocal isolation vocale DTW alignement 10ms',
+      'audio musique chanson voix paroles karaoke beat silences qc confiance',
+      'performance optimisation latence ui ux animation motion accessibilite i18n francais anglais chinois',
+      'backend sse api architecture data analytics video storytelling debugging qa test',
+    ].join(' ');
+    const core12Ids = [
+      'audio-music-intelligence',
+      'performance-optimization',
+      'ui-ux-premium',
+      'accessibility-i18n',
+      'backend-architecture',
+      'qa-testing',
+      'animation-motion',
+      'debugging-code-review',
+      'frontend-development',
+      'ai-agent-development',
+      'data-analytics',
+      'video-storytelling',
+    ];
+
+    let loadedSkillIds = [];
+    let realFilesRead = 0;
+    const pre = opts && opts.preloadedAudit;
+    if (pre && pre.realFilesRead >= 12 && Array.isArray(pre.loadedSkillIds) && pre.loadedSkillIds.length >= 12) {
+      realFilesRead = pre.realFilesRead;
+      loadedSkillIds = pre.loadedSkillIds.slice();
+    } else {
+      let selectedIds = core12Ids.slice();
+      try {
+        const selResp = await fetch('/api/skills/select', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ task: taskPrompt, maxSkills: 12 }),
+        });
+        if (selResp.ok) {
+          const selData = await selResp.json();
+          const rawList = selData && (selData.selectedSkills || selData.selected);
+          if (Array.isArray(rawList) && rawList.length) {
+            const picked = rawList.map(item => (item && item.skill && item.skill.id) || (item && item.id)).filter(Boolean);
+            for (const core of core12Ids) {
+              if (!picked.includes(core)) picked.push(core);
+            }
+            selectedIds = picked.slice(0, 12);
+          }
+        }
+      } catch (e) {}
+
+      try {
+        const ctxResp = await fetch('/api/skills/load-context', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ task: taskPrompt, skillIds: selectedIds, maxSkills: 12 }),
+        });
+        if (ctxResp.ok) {
+          const ctxData = await ctxResp.json();
+          if (ctxData && ctxData.verification && ctxData.verification.simulated === false) {
+            realFilesRead = ctxData.verification.realFilesReadCount || 0;
+            const ctxArr = Array.isArray(ctxData.loadedContexts) ? ctxData.loadedContexts : (Array.isArray(ctxData.loadedSkills) ? ctxData.loadedSkills : []);
+            loadedSkillIds = ctxArr.filter(s => s.loaded).map(s => s.skillId);
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (opts && opts.preloadOnly) {
+      return { realFilesRead, loadedSkillIds };
+    }
+
+    S.vocalSyncLastAudit = {
+      realFilesRead,
+      loadedSkillIds,
+      maskStats: mStats,
+      lipSync: lip,
+      coherenceScore: aligned ? aligned.coherenceScore : 0,
+      avgAbsErrMs: aligned ? aligned.avgAbsErrMs : 0,
+      latencyMs: aligned ? (aligned.latencyMs || 0) : 0,
+      engineName: aligned ? (aligned.engineName || aligned.engineSource || '') : '',
+    };
+    syncAiActionButtonsState();
+
+    const needsTighten = Boolean(
+      lip && lip.measuredWords > 0 && (
+        lip.avgDriftMs > 24 ||
+        lip.tightSyncPct < 85 ||
+        (mStats && (mStats.isNoisy || mStats.isReverberated || mStats.hasOverlappingSingers))
+      )
+    );
+    let showedActionBar = false;
+    if (opts.allowActionBar !== false && needsTighten) {
+      showedActionBar = true;
+      const maskTxt = mStats
+        ? ` · ${isFr ? 'Masque vocal' : 'Vocal mask'} ${mStats.clarityPct}% (${mStats.hasStereoMask ? `+${mStats.stereoMaskGainDb} dB` : 'mono'})`
+        : '';
+      const skTxt = realFilesRead > 0 ? ` · ${realFilesRead} Skills` : '';
+      const latTxt = aligned && aligned.latencyMs ? ` · ${(aligned.latencyMs / 1000).toFixed(1)}s` : '';
+      showAiVoiceActionBar({
+        message: isFr
+          ? `🎚️ Audit Synchro Voix${skTxt}${maskTxt}${latTxt} : dérive ±${lip.avgDriftMs} ms (${lip.tightSyncPct}% serré). Resserrez instantanément au pas de 10 ms :`
+          : isEn
+          ? `🎚️ Voice Sync Audit${skTxt}${maskTxt}${latTxt}: drift ±${lip.avgDriftMs} ms (${lip.tightSyncPct}% tight). Tighten 10ms vocal locks:`
+          : `🎚️ 人聲同步檢測${skTxt}${maskTxt}${latTxt}：誤差 ±${lip.avgDriftMs} ms（精準度 ${lip.tightSyncPct}%）。可一鍵 10ms 聲學收緊：`,
+        applyRecognizedLabel: isFr ? '⚡ Resserrer l’ancrage vocal 10 ms' : isEn ? '⚡ Tighten 10ms vocal locks' : '⚡ 一鍵 10ms 聲學收緊',
+        onApplyRecognized: () => {
+          if (!S.audio || !S.plan || !S.plan.lines) return;
+          ensureTimingMaps();
+          pushEdit();
+          const lines = S.plan.lines;
+          const useLang = J.resolveLang(S.project) || 'auto';
+          let res = null;
+          if (J.tightenVocalSyncPrecision) {
+            res = J.tightenVocalSyncPrecision(S.audio, lines, S.project.timing, useLang);
+            if (res && res.validationSummary) {
+              if (S.project.detection) S.project.detection.validationSummary = res.validationSummary;
+              if (S.vocalSyncLastAudit) S.vocalSyncLastAudit.lipSync = res.validationSummary.lipSync || S.vocalSyncLastAudit.lipSync;
+            }
+          }
+          replan(); flushSave(); syncUI();
+          syncAiActionButtonsState();
+          if (typeof syncQualityControlPanel === 'function') syncQualityControlPanel();
+          const nextDrift = res ? res.afterDriftMs : 0;
+          const nextTight = res ? res.tightSyncPct : 0;
+          toast(isFr
+            ? `⚡ Ancrage vocal 10 ms resserré (±${nextDrift} ms · ${nextTight}% serré) !`
+            : isEn
+            ? `⚡ 10ms vocal locks tightened (±${nextDrift} ms · ${nextTight}% tight)!`
+            : `⚡ 已完成 10ms 聲學收緊（±${nextDrift} ms · ${nextTight}%）！`);
+        },
+      });
+    }
+    S.vocalSyncLastAudit.needsTighten = needsTighten;
+    S.vocalSyncLastAudit.showedActionBar = showedActionBar;
+    return S.vocalSyncLastAudit;
   }
   const tapBtn = $('tapBtn');
   if (tapBtn) {

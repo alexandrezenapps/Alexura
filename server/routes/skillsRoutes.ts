@@ -51,7 +51,7 @@ export function createSkillsRouter(): Router {
 
       const maxSkills =
         typeof body.maxSkills === 'number' && Number.isFinite(body.maxSkills)
-          ? Math.max(1, Math.min(10, Math.floor(body.maxSkills)))
+          ? Math.max(1, Math.min(20, Math.floor(body.maxSkills)))
           : 4;
       const categoryId =
         typeof body.categoryId === 'string' && body.categoryId.trim()
@@ -99,7 +99,7 @@ export function createSkillsRouter(): Router {
 
       const maxSkills =
         typeof body.maxSkills === 'number' && Number.isFinite(body.maxSkills)
-          ? Math.max(1, Math.min(10, Math.floor(body.maxSkills)))
+          ? Math.max(1, Math.min(20, Math.floor(body.maxSkills)))
           : 4;
       const categoryId =
         typeof body.categoryId === 'string' && body.categoryId.trim()

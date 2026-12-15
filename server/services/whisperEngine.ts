@@ -197,9 +197,15 @@ export async function isolateVocalsPcm16k(
   separatedVocalBase64?: string,
   preferIsolated = true,
 ): Promise<Float32Array> {
-  const chosenB64 = (preferIsolated && separatedVocalBase64) ? separatedVocalBase64 : audioBase64;
+  const usingPreIsolated = Boolean(preferIsolated && separatedVocalBase64);
+  const chosenB64 = usingPreIsolated ? separatedVocalBase64! : audioBase64;
   const inputBuf = Buffer.from(chosenB64, 'base64');
   if (!inputBuf.length) return new Float32Array(0);
+
+  // Client-separated vocal stem already applies 165Hz HPF + 6.8kHz LPF + Mid/Side vocal mask: preserve low vocal fundamentals without double-filtering
+  const ffmpegAf = usingPreIsolated
+    ? 'equalizer=f=2100:t=q:w=1.2:g=2.0,dynaudnorm=f=110:g=4:p=0.9'
+    : 'highpass=f=145,lowpass=f=7400,equalizer=f=320:t=q:w=1.1:g=-2.5,equalizer=f=2400:t=q:w=1.2:g=3.0,afftdn=nf=-24:tn=1,dynaudnorm=f=100:g=5:p=0.9';
 
   // Use ffmpeg vocal-isolation bandpass + gentle denoising + loudness normalization -> 16kHz f32le mono
   try {
@@ -210,7 +216,7 @@ export async function isolateVocalsPcm16k(
         '-hide_banner',
         '-loglevel', 'error',
         '-i', 'pipe:0',
-        '-af', 'highpass=f=105,lowpass=f=7600,equalizer=f=2800:t=q:w=1.4:g=2.5,afftdn=nf=-22,dynaudnorm=f=120:g=6',
+        '-af', ffmpegAf,
         '-ac', '1',
         '-ar', '16000',
         '-f', 'f32le',
@@ -351,7 +357,19 @@ export function snapWordBoundariesToPcm16k(
     }
     const snapped = bestScore > Math.max(0.12, (avgFlux / Math.max(1, cnt)) * 1.45);
     if (snapped) {
-      const candS = bestF / 100;
+      let subFrame = bestF;
+      if (bestF > 0 && bestF < nFrames - 1) {
+        const y0 = onsetFlux[bestF - 1];
+        const y1 = onsetFlux[bestF];
+        const y2 = onsetFlux[bestF + 1];
+        if (y1 >= y0 && y1 >= y2) {
+          const denom = y0 - 2 * y1 + y2;
+          if (Math.abs(denom) > 1e-6) {
+            subFrame = bestF + Math.max(-0.48, Math.min(0.48, 0.5 * (y0 - y2) / denom));
+          }
+        }
+      }
+      const candS = subFrame / 100;
       if (candS >= prevEnd && candS < e - 0.025) {
         s = candS;
       }
@@ -618,37 +636,55 @@ export async function transcribeWithWhisper(params: {
   const asr = await getWhisperPipeline();
   const whisperLang = LANG_TO_WHISPER[String(lang || 'auto').toLowerCase()];
 
-  const runInfer = async (timestampMode: 'word' | true) => {
-    return asr(pcm, {
-      chunk_length_s: 30,
-      stride_length_s: 5,
-      return_timestamps: timestampMode,
-      task: 'transcribe',
-      condition_on_previous_text: false,
-      no_speech_threshold: 0.58,
-      compression_ratio_threshold: 2.4,
-      ...(whisperLang ? { language: whisperLang } : {}),
+  const decodePcmWithWhisper = async (targetPcm: Float32Array) => {
+    const runInfer = async (timestampMode: 'word' | true) => {
+      return asr(targetPcm, {
+        chunk_length_s: 30,
+        stride_length_s: 5,
+        return_timestamps: timestampMode,
+        task: 'transcribe',
+        condition_on_previous_text: false,
+        no_speech_threshold: 0.72,
+        compression_ratio_threshold: 2.4,
+        ...(whisperLang ? { language: whisperLang } : {}),
+      });
+    };
+    let output: any;
+    try {
+      output = await runInfer('word');
+    } catch {
+      output = await runInfer(true);
+    }
+    const rawText = String(output?.text || '').trim();
+    const chunks = Array.isArray(output?.chunks) ? output.chunks : [];
+    const targetDur = Math.max(0.5, targetPcm.length / 16000 || Number(chunkDurationSec) || 30);
+    const draftLines = buildKaraokeLinesFromWhisperChunks(chunks, targetPcm, offsetSec, targetDur, lang);
+    const postProcessed = postProcessTranscribedLines({
+      lines: draftLines,
+      langHint: lang,
+      qualityConditions,
+      learnedGlossary,
     });
+    return {
+      rawText,
+      postProcessed,
+      lines: postProcessed.lines as WhisperKaraokeLine[],
+    };
   };
 
-  let output: any;
-  try {
-    output = await runInfer('word');
-  } catch {
-    output = await runInfer(true);
+  let decoded = await decodePcmWithWhisper(pcm);
+  // If client-separated stem suppressed side-panned/harmonized singing completely, retry ASR once on full mix
+  if (decoded.lines.length === 0 && separatedVocalBase64 && audioBase64 && separatedVocalBase64 !== audioBase64) {
+    const rawFallbackPcm = await isolateVocalsPcm16k(audioBase64, undefined, false);
+    if (rawFallbackPcm.length && measureRms(rawFallbackPcm, 0, rawFallbackPcm.length / 16000) >= 0.003) {
+      const retryDecoded = await decodePcmWithWhisper(rawFallbackPcm);
+      if (retryDecoded.lines.length > 0) {
+        decoded = retryDecoded;
+        pcm = rawFallbackPcm;
+      }
+    }
   }
-
-  const rawText = String(output?.text || '').trim();
-  const chunks = Array.isArray(output?.chunks) ? output.chunks : [];
-
-  const draftLines = buildKaraokeLinesFromWhisperChunks(chunks, pcm, offsetSec, clipDur, lang);
-  const postProcessed = postProcessTranscribedLines({
-    lines: draftLines,
-    langHint: lang,
-    qualityConditions,
-    learnedGlossary,
-  });
-  const lines = postProcessed.lines as WhisperKaraokeLine[];
+  const { rawText, postProcessed, lines } = decoded;
   const previewLines = lines.map(l => l.text).filter(Boolean);
 
   if (previewLines.length) {
@@ -798,7 +834,7 @@ export interface AlignDtwProgressEvent {
 export async function alignLyricsWithWhisperDTW(params: {
   audioBase64: string;
   separatedVocalBase64?: string;
-  lines: Array<{ i?: number; index?: number; text: string }>;
+  lines: Array<{ i?: number; index?: number; text: string; lockedStart?: number }>;
   lang?: string;
   vocalSegments?: Array<{ start: number; end: number }>;
   onProgress?: (evt: AlignDtwProgressEvent) => void;
@@ -875,11 +911,31 @@ export async function alignLyricsWithWhisperDTW(params: {
     lang: preAudit.detectedLanguage !== 'auto' ? preAudit.detectedLanguage : lang,
     chunkStartSec: 0,
     chunkDurationSec: 300,
+    onProgress: evt => {
+      if (!onProgress || !evt) return;
+      if (evt.event === 'stage' && evt.payload?.label === 'transcribing') {
+        onProgress({
+          stage: 3,
+          step: 'asr_decode',
+          pct: 36,
+          label: 'Décodage neuronal Whisper de la voix isolée…',
+          spellingFixCount: allCorrections.length,
+        });
+      } else if (evt.event === 'transcript_preview' && Array.isArray(evt.payload?.previewLines)) {
+        onProgress({
+          stage: 3,
+          step: 'asr_decode',
+          pct: 46,
+          label: `Voix isolée décodée (${evt.payload.previewLines.length} phrases)…`,
+          recognizedLines: evt.payload.previewLines.slice(0, 12).map((txt: string) => ({ text: txt, start: 0, end: 0 })),
+        });
+      }
+    },
   });
   onProgress?.({
     stage: 3,
     step: 'asr_decode',
-    pct: 50,
+    pct: 52,
     label: 'Voix décodée — alignement mot à mot en direct…',
     recognizedLines: recognized.lines.slice(0, 24).map(rl => ({ text: rl.text, start: rl.start, end: rl.end })),
   });
@@ -908,14 +964,22 @@ export async function alignLyricsWithWhisperDTW(params: {
   }
 
   // Build flat list of tokens from Stage-A corrected lyrics mapped back to original line index
-  const flatUser: Array<{ lineIdx: number; tokIdx: number; text: string }> = [];
+  const flatUser: Array<{ lineIdx: number; tokIdx: number; text: string; lockedStart?: number }> = [];
   const lineTokensMap = new Map<number, string[]>();
+  const lockedStartMap = new Map<number, number>();
+  lines.forEach((ln, k) => {
+    const li = typeof ln.i === 'number' ? ln.i : (typeof ln.index === 'number' ? ln.index : k);
+    if (typeof ln.lockedStart === 'number' && Number.isFinite(ln.lockedStart)) {
+      lockedStartMap.set(li, ln.lockedStart);
+    }
+  });
   for (const entry of inputEntries) {
     const txt = workingLineTexts.get(entry.lineIdx);
     if (!txt || /^\[interlude/i.test(txt)) continue;
     const toks = tokenizeLineText(txt);
     lineTokensMap.set(entry.lineIdx, toks);
-    toks.forEach((tk, ti) => flatUser.push({ lineIdx: entry.lineIdx, tokIdx: ti, text: tk }));
+    const lStart = lockedStartMap.get(entry.lineIdx);
+    toks.forEach((tk, ti) => flatUser.push({ lineIdx: entry.lineIdx, tokIdx: ti, text: tk, lockedStart: ti === 0 ? lStart : undefined }));
   }
 
   if (!flatUser.length) {
@@ -952,9 +1016,13 @@ export async function alignLyricsWithWhisperDTW(params: {
   for (let j = 1; j <= N; j++) { dp[idx(0, j)] = 0; ptr[idx(0, j)] = 3; }
 
   for (let i = 1; i <= M; i++) {
+    const uItem = flatUser[i - 1];
     for (let j = 1; j <= N; j++) {
-      const sim = tokenSimilarity(flatUser[i - 1].text, asrWords[j - 1].text);
-      const matchScore = sim >= 0.52 ? sim * 1.45 : -0.4;
+      const sim = tokenSimilarity(uItem.text, asrWords[j - 1].text);
+      const anchorBonus = (typeof uItem.lockedStart === 'number' && sim >= 0.48)
+        ? 0.42 * Math.exp(-0.5 * Math.pow((asrWords[j - 1].start - uItem.lockedStart) / 1.8, 2))
+        : 0;
+      const matchScore = sim >= 0.52 ? (sim * 1.45 + anchorBonus) : -0.4;
       const dScore = dp[idx(i - 1, j - 1)] + matchScore;
       const uScore = dp[idx(i - 1, j)] - 0.15;
       const lScore = dp[idx(i, j - 1)] - 0.06;

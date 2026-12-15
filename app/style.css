@@ -631,7 +631,8 @@ h3 {
   min-width: 172px;
   min-height: 40px;
   font-size: 12px;
-  padding: 9px 13px;
+  padding: 9px 12px;
+  justify-content: space-between;
 }
 .audio-ai-row > #btnTap {
   flex: 1.25 1 168px;
@@ -1088,7 +1089,7 @@ h3 {
   50% { transform: scale(1.12); opacity: 1; }
 }
 
-/* Vocal Sync Button - Secondary Obsidian Glass + Sapphire Hairline */
+/* Vocal Sync Button - Secondary Obsidian Glass + Sapphire Hairline + Live Vocal Mask Telemetry */
 #btnVocalSync {
   background: linear-gradient(180deg, rgba(20, 34, 58, 0.94) 0%, rgba(12, 20, 36, 0.97) 100%);
   border: 1px solid rgba(56, 189, 248, 0.38);
@@ -1098,11 +1099,41 @@ h3 {
   box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.12), 0 2px 8px rgba(0, 0, 0, 0.32);
   transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.16s ease, opacity 0.16s ease;
 }
+#btnVocalSync .ai-btn-lbl {
+  flex: 1 1 auto;
+  text-align: left;
+}
+#btnVocalSync .vocal-sync-tag {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: #bae6fd;
+  background: rgba(14, 165, 233, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  font-variant-numeric: tabular-nums;
+}
 #btnVocalSync.is-ready:not(.is-syncing) {
   background: linear-gradient(135deg, rgba(14, 165, 233, 0.22) 0%, rgba(37, 99, 235, 0.22) 100%);
   border-color: rgba(96, 165, 250, 0.60);
   color: #eef7ff;
   box-shadow: 0 4px 16px rgba(14, 165, 233, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+#btnVocalSync.is-high:not(.is-syncing) {
+  border-color: rgba(52, 211, 153, 0.48);
+  box-shadow: 0 3px 14px rgba(16, 185, 129, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+#btnVocalSync.is-high:not(.is-syncing) .vocal-sync-tag {
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.42);
+}
+#btnVocalSync.is-needs-sync:not(.is-syncing) .vocal-sync-tag {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.44);
 }
 #btnVocalSync:hover:not(:disabled) {
   background: linear-gradient(135deg, rgba(14, 165, 233, 0.30) 0%, rgba(59, 130, 246, 0.30) 100%);
@@ -1122,6 +1153,11 @@ h3 {
   border-color: #38bdf8;
   color: #ffffff;
   animation: pulseAiTranscribe 1.2s infinite ease-in-out;
+}
+#btnVocalSync.is-syncing .vocal-sync-tag {
+  color: #ffffff;
+  background: rgba(2, 6, 23, 0.36);
+  border-color: rgba(186, 230, 253, 0.50);
 }
 
 /* Studio Tap Sync Button - Tactile Graphite Precision Instrument + 6-Step Guided Coordinator */
@@ -4861,6 +4897,7 @@ button.exp-cancel:hover {
   #btnAiTranscribe .ai-btn-ico,
   #btnVocalSync,
   #btnVocalSync .ai-btn-ico,
+  #btnVocalSync .vocal-sync-tag,
   #btnTap,
   .tap-beat-dot,
   .tap-step-track i,

@@ -357,7 +357,7 @@ export function selectRelevantSkills(
   } = {},
 ): SkillSelectionResult {
   const cleanTask = String(task || '').trim();
-  const maxSkills = Math.max(1, Math.min(10, Number(options.maxSkills) || 4));
+  const maxSkills = Math.max(1, Math.min(20, Number(options.maxSkills) || 4));
   const registry = loadSkillsRegistry(options.registryPath);
 
   const normalizedTask = normalizeText(cleanTask);

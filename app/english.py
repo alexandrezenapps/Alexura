@@ -67,6 +67,7 @@ BODY = {
     'aria-label="Annuler l\'analyse IA"': 'aria-label="Cancel AI transcription"',
     'title="根据歌声人声起始瞬间，自动精准同步各行歌词"': 'title="Voice Sync: align lyric lines and words precisely to the singing voice"',
     '<span id="btnVocalSyncLbl" class="ai-btn-lbl">人声同步</span>': '<span id="btnVocalSyncLbl" class="ai-btn-lbl">Voice Sync</span>',
+    '<span id="btnVocalSyncTag" class="vocal-sync-tag mono" aria-hidden="true">MASQUE 10ms</span>': '<span id="btnVocalSyncTag" class="vocal-sync-tag mono" aria-hidden="true">MASK 10ms</span>',
     '<button id="btnVoiceDictate" type="button" class="ghost" aria-pressed="false" title="リアルタイム音声認識：マイクで歌や音声を認識して即座に歌詞化・同期します">🎙️ ライブ音声認識</button>': '<button id="btnVoiceDictate" type="button" class="ghost" aria-pressed="false" title="Instant live microphone voice recognition: sing or speak to generate time-synced lyrics">🎙️ Live Voice Mic</button>',
     'aria-label="カラオケ同期プロンプター"': 'aria-label="Live Karaoke Prompter"',
     '<span class="kp-title" id="kpTitle">🎤 カラオケ同期</span>': '<span class="kp-title" id="kpTitle">🎤 Live Karaoke</span>',

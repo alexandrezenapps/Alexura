@@ -19,6 +19,7 @@ BODY = {
     'aria-label="Annuler l\'analyse IA"': 'aria-label="取消 AI 識詞"',
     'title="根据歌声人声起始瞬间，自动精准同步各行歌词"': 'title="根據歌聲人聲起始瞬間，自動精準同步各行歌詞"',
     '<span id="btnVocalSyncLbl" class="ai-btn-lbl">人声同步</span>': '<span id="btnVocalSyncLbl" class="ai-btn-lbl">人聲同步</span>',
+    '<span id="btnVocalSyncTag" class="vocal-sync-tag mono" aria-hidden="true">MASQUE 10ms</span>': '<span id="btnVocalSyncTag" class="vocal-sync-tag mono" aria-hidden="true">遮罩 10ms</span>',
     '<button id="btnVoiceDictate" type="button" class="ghost" aria-pressed="false" title="リアルタイム音声認識：マイクで歌や音声を認識して即座に歌詞化・同期します">🎙️ ライブ音声認識</button>': '<button id="btnVoiceDictate" type="button" class="ghost" aria-pressed="false" title="即時麥克風語音辨識：即時辨識歌聲或人聲並同步生成卡拉OK歌詞">🎙️ 即時人聲辨識</button>',
     'おまかせボタン中心のシンプルな画面': '以「隨機生成」按鈕為主的簡易畫面',
     'すべての設定を表示': '顯示所有設定',

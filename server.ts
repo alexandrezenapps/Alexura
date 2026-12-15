@@ -10,6 +10,8 @@ import {
   isWhisperWarm,
   transcribeWithWhisper,
   alignLyricsWithWhisperDTW,
+  isolateVocalsPcm16k,
+  snapWordBoundariesToPcm16k,
 } from './server/services/whisperEngine.ts';
 import { analyzeAndFixOrthography } from './server/services/lyricSpellReconciler.ts';
 import { reconcileAndReformulateLyrics } from './server/services/aiLyricReformulator.ts';
@@ -635,6 +637,7 @@ async function runVocalSyncPipeline(
   body: any,
   onProgress?: (evt: { event: string; payload: any }) => void,
 ) {
+  const tPipeStart = Date.now();
   const { audioBase64: rawAudio, separatedVocalBase64: rawSep, lines: rawLinesInput, lang, vocalSegments, durationSec } = body || {};
   const audioBase64 = normalizeBase64Audio(rawAudio);
   if (audioBase64 === '__TOO_LARGE__') {
@@ -718,6 +721,7 @@ async function runVocalSyncPipeline(
       });
 
       if (dtwRes.success && Object.keys(dtwRes.lineTimes).length > 0) {
+        const latencyMs = Date.now() - tPipeStart;
         return {
           success: true,
           source: 'neural_whisper_dtw',
@@ -739,6 +743,12 @@ async function runVocalSyncPipeline(
           detectedLanguage: dtwRes.detectedLanguage,
           recognizedLines: recLinesNorm,
           recognizedTranscript: recLinesNorm.length ? dtwRes.recognizedTranscript : '',
+          pipelineMetrics: {
+            latencyMs,
+            engine: dtwRes.engine,
+            vocalMaskApplied: Boolean(separatedVocalBase64),
+            pcmSnappedWords: Object.values(dtwRes.wordTimes).reduce((s, arr: any) => s + (Array.isArray(arr) ? arr.length : 0), 0),
+          },
         };
       }
       return {
@@ -823,11 +833,14 @@ CRITICAL SINGING-AWARE ALIGNMENT & VALIDATION RULES:
     }
     contentParts.push({ text: prompt });
 
+    const pcmTask = isolateVocalsPcm16k(audioBase64, separatedVocalBase64, true).catch(() => new Float32Array(0));
+
     const response = await withApiTimeout(
       ai.models.generateContent({
         model: 'gemini-4-hydrogen',
         contents: contentParts,
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -870,7 +883,7 @@ CRITICAL SINGING-AWARE ALIGNMENT & VALIDATION RULES:
           },
         },
       }),
-      55000,
+      42000,
       'gemini_align_vocals',
     );
 
@@ -878,6 +891,8 @@ CRITICAL SINGING-AWARE ALIGNMENT & VALIDATION RULES:
     const lineTimes: Record<number, number> = {};
     const wordTimes: Record<number, any[]> = {};
     const lineMeta: Record<number, any> = {};
+    let pcmSnappedWords = 0;
+
     if (parsed.alignments && Array.isArray(parsed.alignments)) {
       const sorted = parsed.alignments.slice().sort((a: any, b: any) => (a.index ?? 0) - (b.index ?? 0));
       const normalized = normalizeKaraokeLines(
@@ -906,6 +921,57 @@ CRITICAL SINGING-AWARE ALIGNMENT & VALIDATION RULES:
           };
         }
       });
+
+      // Refine returned word & line boundaries directly against 16kHz isolated vocal PCM (10ms parabolic snap) while preserving lockedStart
+      const pcm = await pcmTask;
+      if (pcm.length > 1600) {
+        const clipDur = Math.max(Number(durationSec) || 0, pcm.length / 16000);
+        const flatWords: Array<{ text: string; start: number; end: number; conf: number; clarity: number; lineIdx: number; wordIdx: number; lockOffset?: number }> = [];
+        const lineKeys = Object.keys(wordTimes).map(Number).filter(n => Number.isFinite(n)).sort((a, b) => a - b);
+        for (const li of lineKeys) {
+          const lnCfg = lines.find((l: any) => l.i === li);
+          const lockedS = lnCfg && typeof lnCfg.lockedStart === 'number' ? lnCfg.lockedStart : undefined;
+          const wArr = wordTimes[li] || [];
+          const origFirstS = wArr.length ? Number(wArr[0].start) : lineTimes[li];
+          const lockDelta = (lockedS != null && Number.isFinite(origFirstS)) ? (lockedS - origFirstS) : 0;
+          wArr.forEach((w: any, wi: number) => {
+            const ws = lockedS != null ? Math.max(0, Number(w.start) + lockDelta) : Number(w.start);
+            const we = lockedS != null ? Math.max(ws + 0.03, Number(w.end) + lockDelta) : Number(w.end);
+            flatWords.push({
+              text: String(w.text || ''),
+              start: ws,
+              end: we,
+              conf: Number(w.recognitionConfidence) || 0.88,
+              clarity: Number(w.audioClarity) || 0.84,
+              lineIdx: li,
+              wordIdx: wi,
+              lockOffset: (lockedS != null && wi === 0) ? lockedS : undefined,
+            });
+          });
+        }
+        if (flatWords.length) {
+          const snapped = snapWordBoundariesToPcm16k(flatWords, pcm, clipDur, 16000);
+          pcmSnappedWords = snapped.length;
+          snapped.forEach((sw, si) => {
+            const ref = flatWords[si];
+            const arr = wordTimes[ref.lineIdx];
+            if (!arr || !arr[ref.wordIdx]) return;
+            const finalS = ref.lockOffset != null ? ref.lockOffset : sw.start;
+            const finalE = Math.max(finalS + 0.03, sw.end);
+            arr[ref.wordIdx].start = +finalS.toFixed(3);
+            arr[ref.wordIdx].end = +finalE.toFixed(3);
+            arr[ref.wordIdx].alignmentConfidence = Math.max(Number(arr[ref.wordIdx].alignmentConfidence) || 0.82, sw.alignConf);
+            arr[ref.wordIdx].chars = buildCharTimingsServer(arr[ref.wordIdx].text, finalS, finalE);
+          });
+          for (const li of lineKeys) {
+            const arr = wordTimes[li];
+            if (arr && arr.length) {
+              const lnCfg = lines.find((l: any) => l.i === li);
+              lineTimes[li] = lnCfg && typeof lnCfg.lockedStart === 'number' ? +lnCfg.lockedStart.toFixed(3) : arr[0].start;
+            }
+          }
+        }
+      }
     }
 
     const nonInterludeLines = lines.filter((l: any) => !/^\[interlude/i.test(String(l.text || '').trim()));
@@ -979,9 +1045,11 @@ CRITICAL SINGING-AWARE ALIGNMENT & VALIDATION RULES:
       matchRatio: 1,
     });
 
+    const latencyMs = Date.now() - tPipeStart;
     return {
       success: true,
       source: 'gemini_cloud',
+      engine: pcmSnappedWords > 0 ? 'gemini-4-hydrogen+16k-vocal-mask' : 'gemini-4-hydrogen',
       lineTimes,
       wordTimes,
       lineMeta,
@@ -994,6 +1062,12 @@ CRITICAL SINGING-AWARE ALIGNMENT & VALIDATION RULES:
       reconcileSummary: reconcile.summary,
       recognizedLines: gemRecLines,
       detectedLanguage: preAudit.detectedLanguage,
+      pipelineMetrics: {
+        latencyMs,
+        engine: pcmSnappedWords > 0 ? 'gemini-4-hydrogen+16k-vocal-mask' : 'gemini-4-hydrogen',
+        vocalMaskApplied: Boolean(separatedVocalBase64),
+        pcmSnappedWords,
+      },
     };
   } catch (err: any) {
     const msg = err?.message || String(err || '');

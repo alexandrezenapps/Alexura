@@ -6598,7 +6598,7 @@ async function isolateVocalsPcm16k(audioBase64, separatedVocalBase64, preferIsol
         "-i",
         "pipe:0",
         "-af",
-        "highpass=f=105,lowpass=f=7600,equalizer=f=2800:t=q:w=1.4:g=2.5,afftdn=nf=-22,dynaudnorm=f=120:g=6",
+        "highpass=f=145,lowpass=f=7400,equalizer=f=320:t=q:w=1.1:g=-2.5,equalizer=f=2400:t=q:w=1.2:g=3.0,afftdn=nf=-24:tn=1,dynaudnorm=f=100:g=5:p=0.9",
         "-ac",
         "1",
         "-ar",
@@ -6727,7 +6727,19 @@ function snapWordBoundariesToPcm16k(tokens, pcm, clipDurationSec, sr = 16e3) {
     }
     const snapped = bestScore > Math.max(0.12, avgFlux / Math.max(1, cnt) * 1.45);
     if (snapped) {
-      const candS = bestF / 100;
+      let subFrame = bestF;
+      if (bestF > 0 && bestF < nFrames - 1) {
+        const y0 = onsetFlux[bestF - 1];
+        const y1 = onsetFlux[bestF];
+        const y2 = onsetFlux[bestF + 1];
+        if (y1 >= y0 && y1 >= y2) {
+          const denom = y0 - 2 * y1 + y2;
+          if (Math.abs(denom) > 1e-6) {
+            subFrame = bestF + Math.max(-0.48, Math.min(0.48, 0.5 * (y0 - y2) / denom));
+          }
+        }
+      }
+      const candS = subFrame / 100;
       if (candS >= prevEnd && candS < e - 0.025) {
         s = candS;
       }
@@ -7138,12 +7150,20 @@ async function alignLyricsWithWhisperDTW(params) {
   }
   const flatUser = [];
   const lineTokensMap = /* @__PURE__ */ new Map();
+  const lockedStartMap = /* @__PURE__ */ new Map();
+  lines.forEach((ln, k) => {
+    const li = typeof ln.i === "number" ? ln.i : typeof ln.index === "number" ? ln.index : k;
+    if (typeof ln.lockedStart === "number" && Number.isFinite(ln.lockedStart)) {
+      lockedStartMap.set(li, ln.lockedStart);
+    }
+  });
   for (const entry of inputEntries) {
     const txt = workingLineTexts.get(entry.lineIdx);
     if (!txt || /^\[interlude/i.test(txt)) continue;
     const toks = tokenizeLineText(txt);
     lineTokensMap.set(entry.lineIdx, toks);
-    toks.forEach((tk, ti) => flatUser.push({ lineIdx: entry.lineIdx, tokIdx: ti, text: tk }));
+    const lStart = lockedStartMap.get(entry.lineIdx);
+    toks.forEach((tk, ti) => flatUser.push({ lineIdx: entry.lineIdx, tokIdx: ti, text: tk, lockedStart: ti === 0 ? lStart : void 0 }));
   }
   if (!flatUser.length) {
     const cp2 = buildCorrectedPayload();
@@ -7181,9 +7201,11 @@ async function alignLyricsWithWhisperDTW(params) {
     ptr[idx(0, j)] = 3;
   }
   for (let i2 = 1; i2 <= M; i2++) {
+    const uItem = flatUser[i2 - 1];
     for (let j = 1; j <= N; j++) {
-      const sim = tokenSimilarity(flatUser[i2 - 1].text, asrWords[j - 1].text);
-      const matchScore = sim >= 0.52 ? sim * 1.45 : -0.4;
+      const sim = tokenSimilarity(uItem.text, asrWords[j - 1].text);
+      const anchorBonus = typeof uItem.lockedStart === "number" && sim >= 0.48 ? 0.42 * Math.exp(-0.5 * Math.pow((asrWords[j - 1].start - uItem.lockedStart) / 1.8, 2)) : 0;
+      const matchScore = sim >= 0.52 ? sim * 1.45 + anchorBonus : -0.4;
       const dScore = dp[idx(i2 - 1, j - 1)] + matchScore;
       const uScore = dp[idx(i2 - 1, j)] - 0.15;
       const lScore = dp[idx(i2, j - 1)] - 0.06;

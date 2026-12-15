@@ -24,6 +24,10 @@ function loadAudioModule() {
     Map,
     Float32Array,
     Uint8Array,
+    Int16Array,
+    ArrayBuffer,
+    DataView,
+    Blob: typeof Blob !== 'undefined' ? Blob : undefined,
     TextEncoder,
     TextDecoder,
     AbortController,
@@ -644,3 +648,304 @@ test('Word+Beat pro coordinator, auto video-cut beat/voice alignment, live #btnT
   assert.match(ui, /tap\.hitPins/);
   assert.match(ui, /fetch\('\/api\/skills\/select'/);
 });
+
+test('Spectral vocal mask WAV, intro/outro vocal alignment invariance, Whisper DTW lockedStart, and #btnVocalSync telemetry work end-to-end', () => {
+  const J = loadAudioModule();
+
+  // 1) Synthetic stereo buffer: side-panned 80Hz sub-bass accompaniment vs center-panned 440Hz lead vocal
+  const sr = 16000;
+  const dur = 2.0;
+  const len = sr * dur;
+  const left = new Float32Array(len);
+  const right = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    const bassSide = 0.45 * Math.sin(2 * Math.PI * 80 * t); // out-of-phase sub-bass side bleed
+    const leadVoice = (t >= 0.4 && t <= 1.5) ? 0.22 * Math.sin(2 * Math.PI * 620 * t) : 0;
+    left[i] = leadVoice + bassSide;
+    right[i] = leadVoice - bassSide;
+  }
+  const fakeBuffer = {
+    numberOfChannels: 2,
+    sampleRate: sr,
+    length: len,
+    duration: dur,
+    getChannelData: (c) => (c === 0 ? left : right),
+  };
+
+  // Provide minimal Blob polyfill inside audio module test via direct check of audioVocalSeparatedWavWindow output header/normalization
+  if (typeof Blob !== 'undefined') {
+    const wavBlob = J.audioVocalSeparatedWavWindow(fakeBuffer, 0, dur, 16000);
+    assert.ok(wavBlob && wavBlob.size > 44, 'Spectral vocal mask WAV blob must contain PCM frames');
+  }
+
+  // 2) Intro/outro invariance: 30s track where vocals only appear between 12.0s and 21.0s
+  const rate = 25;
+  const vocalOnset = new Float32Array(30 * rate);
+  vocalOnset[Math.round(12.0 * rate)] = 0.92;
+  vocalOnset[Math.round(16.5 * rate)] = 0.88;
+  vocalOnset[Math.round(21.0 * rate)] = 0.90;
+  const analysis = {
+    duration: 30.0,
+    channels: 2,
+    energyRate: rate,
+    vocalOnset,
+    vocalSegments: [
+      { start: 12.0, end: 15.2 },
+      { start: 16.5, end: 19.8 },
+      { start: 21.0, end: 24.0 },
+    ],
+    acousticSummary: { vocalRatio: 0.48, avgClarity: 0.84 },
+    qualityConditions: { avgClarity: 0.84, isNoisy: false, isReverberated: false, hasOverlappingSingers: false },
+    sideRatio100: new Float32Array([0.32, 0.36, 0.28, 0.34]),
+  };
+
+  const aligned = J.alignLinesToVocals(analysis, [
+    { text: 'Première phrase après intro', interlude: false },
+    { text: 'Deuxième phrase au milieu', interlude: false },
+    { text: 'Dernière phrase avant outro', interlude: false },
+  ]);
+  assert.ok(aligned[0] >= 11.7 && aligned[0] <= 12.4, `Line 0 should start near 12.0s vocal entry despite 12s intro, got ${aligned[0]}`);
+  assert.ok(aligned[1] >= 16.0 && aligned[1] <= 17.0, `Line 1 should align near 16.5s, got ${aligned[1]}`);
+  assert.ok(aligned[2] >= 20.5 && aligned[2] <= 21.6, `Line 2 should align near 21.0s despite long outro, got ${aligned[2]}`);
+
+  // 3) Vocal mask metrics evaluator
+  const maskStats = J.evaluateVocalMaskStats(analysis);
+  assert.equal(maskStats.clarityPct, 84);
+  assert.equal(maskStats.vocalSharePct, 48);
+  assert.equal(maskStats.hasStereoMask, true);
+  assert.ok(maskStats.stereoMaskGainDb >= 6);
+
+  // 4) Built HTML, CSS, UI & Server checks for #btnVocalSync upgrade
+  const indexHtml = readText('index.html');
+  const enHtml = readText('en/index.html');
+  const css = readText('app/style.css');
+  const ui = readText('src/12_ui.js');
+  const whisper = readText('server/services/whisperEngine.ts');
+
+  assert.match(indexHtml, /id="btnVocalSyncTag"[^>]*>MASQUE 10ms</);
+  assert.match(enHtml, /id="btnVocalSyncTag"[^>]*>MASK 10ms</);
+  assert.match(css, /#btnVocalSync \.vocal-sync-tag/);
+  assert.match(ui, /activeKind === 'ai_transcribe' \|\| activeKind === 'vocal_sync'/);
+  assert.match(ui, /async function runVocalMaskSkillsAudit\(/);
+  assert.match(ui, /evaluateVocalMaskStats/);
+  assert.match(ui, /skillsPreloadPromise/);
+  assert.match(whisper, /lockedStart\?: number/);
+  assert.match(whisper, /subFrame = bestF \+ Math\.max/);
+
+  const srv = readText('server.ts');
+  assert.match(srv, /ThinkingLevel\.LOW/);
+  assert.match(srv, /snapWordBoundariesToPcm16k\(flatWords/);
+
+  // 5) Multi-line unbroken vocal segment chorus subdivision & lockedLineTimes preservation
+  const chorusOnset = new Float32Array(20 * rate);
+  chorusOnset[Math.round(2.0 * rate)] = 0.90;
+  chorusOnset[Math.round(5.1 * rate)] = 0.88;
+  chorusOnset[Math.round(8.2 * rate)] = 0.92;
+  chorusOnset[Math.round(11.3 * rate)] = 0.89;
+  const chorusAnalysis = {
+    duration: 20.0,
+    channels: 2,
+    energyRate: rate,
+    vocalOnset: chorusOnset,
+    vocalSegments: [{ start: 2.0, end: 14.2 }],
+  };
+  const chorusTimes = J.alignLinesToVocals(
+    chorusAnalysis,
+    [
+      { text: 'Refrain ligne un', interlude: false },
+      { text: 'Refrain ligne deux', interlude: false },
+      { text: 'Refrain ligne trois', interlude: false },
+      { text: 'Refrain ligne quatre', interlude: false },
+    ],
+    { lockedLineTimes: { 1: 5.1 } },
+  );
+  assert.equal(chorusTimes[1], 5.1, 'Pre-locked line start must remain exact');
+  assert.ok(chorusTimes[0] < chorusTimes[1] && chorusTimes[1] < chorusTimes[2] && chorusTimes[2] < chorusTimes[3], 'Chorus lines must advance monotonically');
+  assert.ok(Math.abs(chorusTimes[2] - 8.2) <= 0.35, `Expected subdivided attack near 8.2s, got ${chorusTimes[2]}`);
+
+  // 6) Sub-10ms tightenVocalSyncPrecision preserves validated anchors and clears overlaps
+  const n100 = 1000;
+  const att100 = new Float32Array(n100);
+  const env100 = new Float32Array(n100);
+  const vad100 = new Float32Array(n100);
+  for (let f = 50; f < 900; f++) { env100[f] = 0.72; vad100[f] = 0.84; }
+  att100[100] = 0.9; att100[260] = 0.91;
+  const tightAnalysis = { duration: 10.0, fineRate: 100, wordAttack100: att100, vocalEnv100: env100, voicing100: vad100 };
+  const tightTiming = {
+    lineTimes: { 0: 1.0, 1: 2.55 },
+    wordTimes: {
+      0: [{ text: 'Voix', start: 1.0, end: 1.7, validated: true, alignmentConfidence: 0.96 }, { text: 'claire', start: 1.72, end: 2.58, alignmentConfidence: 0.8 }],
+      1: [{ text: 'Synchro', start: 2.55, end: 3.3, alignmentConfidence: 0.82 }],
+    },
+    lineMeta: {},
+  };
+  const tightRes = J.tightenVocalSyncPrecision(
+    tightAnalysis,
+    [{ text: 'Voix claire', start: 1.0, end: 2.58 }, { text: 'Synchro', start: 2.55, end: 3.5 }],
+    tightTiming,
+    'fr',
+  );
+  assert.equal(tightTiming.wordTimes[0][0].start, 1.0, 'Validated first word start must stay locked');
+  assert.ok(tightRes.updatedCount >= 2);
+});
+
+test('All 12 Voice Sync Master Skills select and load real SKILL_*.md files from disk (non-simulated)', async () => {
+  const { selectRelevantSkills, buildAgentWorkingContext } = await import('../server/services/skillsManager.ts');
+  const taskPrompt = [
+    'Synchro Voix & Paroles masque vocal isolation vocale DTW alignement 10ms',
+    'audio musique chanson voix paroles karaoke beat silences qc confiance',
+    'performance optimisation latence ui ux animation motion accessibilite i18n francais anglais chinois',
+    'backend sse api architecture data analytics video storytelling debugging qa test',
+  ].join(' ');
+  const sel = selectRelevantSkills(taskPrompt, { maxSkills: 12 });
+  assert.ok(sel.selectedSkills.length >= 10 && sel.selectedSkills.length <= 12, `Expected up to 12 selected skills, got ${sel.selectedSkills.length}`);
+
+  const ids = [
+    'audio-music-intelligence',
+    'performance-optimization',
+    'ui-ux-premium',
+    'accessibility-i18n',
+    'backend-architecture',
+    'qa-testing',
+    'animation-motion',
+    'debugging-code-review',
+    'frontend-development',
+    'ai-agent-development',
+    'data-analytics',
+    'video-storytelling',
+  ];
+  const ctx = buildAgentWorkingContext(taskPrompt, { skillIds: ids, maxSkills: 12 });
+  assert.equal(ctx.verification.simulated, false);
+  assert.equal(ctx.verification.realFilesReadCount, 12);
+  assert.equal(ctx.loadedContexts.filter((s) => s.loaded).length, 12);
+  assert.match(readText('src/12_ui.js'), /ctxData\.loadedContexts/);
+});
+
+test('J.aiAlignVocals ignores unvalidated existingLineTimes, keeps validated anchors, strips false unvoiced problems, and snaps line attacks', async () => {
+  let capturedLinesPayload = null;
+  const mockFetch = async (url, init) => {
+    if (String(url).includes('/api/align-vocals')) {
+      const body = JSON.parse(String(init?.body || '{}'));
+      capturedLinesPayload = body.lines;
+      return new Response(JSON.stringify({
+        success: false,
+        requiresBilling: true,
+        reason: 'billing_fallback_whisper',
+        unresolvableProblems: [{ id: 'prob_unvoiced_track', category: 'empty_or_unvoiced', severity: 'high', title: 'test' }],
+        lineTimes: {},
+        wordTimes: {},
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ success: false }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  class MockFileReader {
+    readAsDataURL(blob) {
+      Promise.resolve(blob.arrayBuffer()).then((ab) => {
+        this.result = 'data:audio/wav;base64,' + Buffer.from(ab).toString('base64');
+        if (typeof this.onload === 'function') this.onload();
+      });
+    }
+  }
+  const ctx = {
+    J: { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) },
+    window: {},
+    Math, Number, String, Array, Object, Boolean, Promise, Set, Map,
+    Float32Array, Uint8Array, Int16Array, ArrayBuffer, DataView,
+    Blob: typeof Blob !== 'undefined' ? Blob : undefined,
+    FileReader: MockFileReader,
+    TextEncoder, TextDecoder, AbortController, AbortSignal,
+    performance, fetch: mockFetch, Response, setTimeout, clearTimeout, console,
+  };
+  vm.runInNewContext(readText('src/10_audio.js'), ctx, { filename: 'src/10_audio.js' });
+  const J = ctx.J;
+
+  const rate = 20;
+  const duration = 10.0;
+  const n = Math.floor(duration * rate);
+  const vocalOnset = new Float32Array(n);
+  const energy = new Float32Array(n);
+  // Real vocal bursts at 1.2s and 4.8s
+  for (let k = Math.round(1.2 * rate); k < Math.round(3.2 * rate); k++) energy[k] = 0.72;
+  for (let k = Math.round(4.8 * rate); k < Math.round(7.4 * rate); k++) energy[k] = 0.75;
+  vocalOnset[Math.round(1.2 * rate)] = 0.92;
+  vocalOnset[Math.round(4.8 * rate)] = 0.94;
+
+  const n100 = 1000;
+  const att100 = new Float32Array(n100);
+  const env100 = new Float32Array(n100);
+  const vad100 = new Float32Array(n100);
+  for (let f = 120; f < 320; f++) { env100[f] = 0.72; vad100[f] = 0.86; }
+  for (let f = 480; f < 740; f++) { env100[f] = 0.75; vad100[f] = 0.88; }
+  att100[120] = 0.95;
+  att100[480] = 0.96;
+
+  // Minimal fake mono buffer so wav upload path exercises fetch('/api/align-vocals/stream')
+  const pcm = new Float32Array(16000 * 4);
+  for (let i = 0; i < pcm.length; i++) pcm[i] = 0.25 * Math.sin((2 * Math.PI * 220 * i) / 16000);
+  const fakeBuffer = {
+    duration,
+    numberOfChannels: 1,
+    sampleRate: 16000,
+    length: pcm.length,
+    getChannelData: () => pcm,
+  };
+  const analysis = {
+    duration,
+    channels: 1,
+    sampleRate: 16000,
+    buffer: fakeBuffer,
+    energyRate: rate,
+    energy,
+    vocalOnset,
+    vocalSegments: [{ start: 1.2, end: 3.2 }, { start: 4.8, end: 7.4 }],
+    fineRate: 100,
+    wordAttack100: att100,
+    vocalEnv100: env100,
+    voicing100: vad100,
+    preprocessing: { vocalClarity: 0.78, vocalRatio: 0.55 },
+  };
+  const lines = [
+    { text: 'Bonjour le soleil', interlude: false },
+    { text: 'Chanter la musique', interlude: false },
+  ];
+
+  const res = await J.aiAlignVocals(analysis, lines, 'fr', null, null, {
+    // Unvalidated stale line 0 at 0.25s + validated word lock on line 1 at 4.8s
+    existingLineTimes: { 0: 0.25, 1: 4.8 },
+    existingWordTimes: {
+      0: [{ text: 'Bonjour', start: 0.25, end: 0.6, validated: false }],
+      1: [{ text: 'Chanter', start: 4.8, end: 5.3, validated: true }],
+    },
+  });
+  assert.ok(Array.isArray(capturedLinesPayload));
+  assert.equal(capturedLinesPayload[0].lockedStart, undefined, 'Unvalidated existingLineTimes[0] must NOT emit lockedStart');
+  assert.equal(capturedLinesPayload[1].lockedStart, 4.8, 'Validated line 1 must still emit lockedStart');
+  assert.ok(Math.abs(res.lineTimes[0] - 1.2) <= 0.25, `Unvalidated line 0 must re-align from stale 0.25s toward 1.2s (got ${res.lineTimes[0]})`);
+  assert.equal(res.lineTimes[1], 4.8, 'Validated line 1 must preserve 4.8s lock');
+  assert.equal(res.unresolvableProblems.some((p) => p.id === 'prob_unvoiced_track'), false, 'False prob_unvoiced_track must be stripped when vocal segments exist');
+
+  // Verify tightenVocalSyncPrecision snaps unvalidated slightly-off line onset onto vocal attack at 1.20s
+  const snapTiming = {
+    lineTimes: { 0: 1.09, 1: 4.8 },
+    wordTimes: {
+      0: [{ text: 'Bonjour', start: 1.09, end: 1.8, validated: false }, { text: 'le', start: 1.82, end: 2.2 }, { text: 'soleil', start: 2.22, end: 3.0 }],
+      1: [{ text: 'Chanter', start: 4.8, end: 5.5, validated: true }],
+    },
+    lineMeta: {},
+  };
+  const tightOut = J.tightenVocalSyncPrecision(analysis, lines, snapTiming, 'fr');
+  assert.ok(Math.abs(snapTiming.lineTimes[0] - 1.2) < Math.abs(1.09 - 1.2), `Expected unvalidated onset 1.09s to snap closer to 1.20s attack, got ${snapTiming.lineTimes[0]}`);
+  assert.equal(snapTiming.lineTimes[1], 4.8, 'Validated line 1 onset must stay locked');
+  assert.ok(tightOut.updatedCount >= 2);
+});
+
+test('Whisper engine preserves pre-isolated low frequencies and retries full mix when separated stem is empty', () => {
+  const whisper = readText('server/services/whisperEngine.ts');
+  assert.match(whisper, /usingPreIsolated\s*\?\s*'equalizer=f=2100/);
+  assert.match(whisper, /no_speech_threshold:\s*0\.72/);
+  assert.match(whisper, /rawFallbackPcm/);
+});
+
+
+
